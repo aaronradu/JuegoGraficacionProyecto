@@ -1,53 +1,81 @@
-#include "raylib.h"
-#include "ConstruirModelo.h"
+import os
+import bpy
 
-int main(void) {
-    InitWindow(900, 600, "Prueba ConstruirModelo");
-    SetTargetFPS(60);
+obj = bpy.context.active_object
+NOMBRE_ARCHIVO = "rostro.txt"
 
-    Camera3D camera = {
-        .position = (Vector3){ 0.0f, 1.5f, 6.0f },
-        .target   = (Vector3){ 0.0f, 1.0f, 0.0f },
-        .up       = (Vector3){ 0.0f, 1.0f, 0.0f },
-        .fovy     = 45.0f,
-        .projection = CAMERA_PERSPECTIVE
-    };
+if obj is None:
+  raise Exception("No hay ningún objeto seleccionado.")
+if obj.type != "MESH":
+  raise Exception("El objeto seleccionado no es una malla.")
+if obj.data.shape_keys is None:
+  raise Exception("El objeto no tiene Shape Keys.")
 
-    AnimatedFaceModel modelo = { 0 };
-    // Cambia las rutas según tus archivos reales dentro de assets/
-    bool cargado = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/textura.png");
+key_blocks = obj.data.shape_keys.key_blocks
+if "Basis" not in key_blocks:
+  raise Exception("Se requiere un Shape Key llamado 'Basis'.")
 
-    int extra_shapes = modelo.num_shapes > 1 ? modelo.num_shapes - 1 : 0;
-    float pesos[8] = { 0 };
+shape_keys = [key_blocks["Basis"]] + [
+    k for k in key_blocks if k.name != "Basis"
+]
 
-    while (!WindowShouldClose()) {
-        if (cargado && extra_shapes > 0) {
-            float dt = GetFrameTime();
-            if (IsKeyDown(KEY_ONE)) pesos[0] += dt * 1.5f;
-            if (IsKeyDown(KEY_Q))   pesos[0] -= dt * 1.5f;
-            if (pesos[0] < 0.0f) pesos[0] = 0.0f;
-            if (pesos[0] > 1.0f) pesos[0] = 1.0f;
-            ApplyShapeWeights(&modelo, pesos);
-        }
+mesh = obj.data.copy()
+mesh.calc_loop_triangles()
 
-        BeginDrawing();
-            ClearBackground((Color){ 25, 25, 35, 255 });
-            BeginMode3D(camera);
-                DrawGrid(10, 1.0f);
-                if (cargado) {
-                    DrawAnimatedFaceModel(&modelo, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
-                }
-            EndMode3D();
+uv_layer = mesh.uv_layers.active.data if mesh.uv_layers.active else None
 
-            if (!cargado) {
-                DrawText("Revisa las rutas de tu modelo/textura en assets/", 20, 20, 20, RED);
-            }
-        EndDrawing();
-    }
+vert_map = {}
+unique_verts = []
+triangles = []
 
-    if (cargado) {
-        UnloadAnimatedFaceModel(&modelo);
-    }
-    CloseWindow();
-    return 0;
-}
+for tri in mesh.loop_triangles:
+  tri_indices = []
+  for loop_idx in tri.loops:
+    v_idx = mesh.loops[loop_idx].vertex_index
+    if uv_layer is not None:
+      uv = uv_layer[loop_idx].uv
+      u, v = float(uv.x), float(uv.y)
+    else:
+      u, v = 0.0, 0.0
+
+    key = (v_idx, round(u, 6), round(v, 6))
+    if key not in vert_map:
+      vert_map[key] = len(unique_verts)
+      unique_verts.append((v_idx, u, v))
+    tri_indices.append(vert_map[key])
+  triangles.append(tuple(tri_indices))
+
+
+def blender_to_opengl(co):
+  # Blender (Z arriba) -> OpenGL / Raylib (Y arriba)
+  return float(co.x), float(co.z), float(-co.y)
+
+
+num_vertices = len(unique_verts)
+num_triangulos = len(triangles)
+num_shapes = len(shape_keys)
+
+base_dir = bpy.path.abspath("//") or os.path.expanduser("~")
+ruta = os.path.join(base_dir, NOMBRE_ARCHIVO)
+
+with open(ruta, "w", encoding="utf-8") as f:
+  f.write(f"{num_vertices} {num_triangulos} {num_shapes}\n")
+
+  for sk in shape_keys:
+    etiqueta = sk.name.upper().replace(" ", "_")
+    f.write(f"SHAPE {etiqueta}\n")
+    for v_idx, u, v in unique_verts:
+      x, y, z = blender_to_opengl(sk.data[v_idx].co)
+      f.write(f"{x:.6f} {y:.6f} {z:.6f} {u:.6f} {v:.6f}\n")
+
+  f.write("TRIANGLES\n")
+  for a, b, c in triangles:
+    f.write(f"{a} {b} {c}\n")
+
+bpy.data.meshes.remove(mesh)
+
+print(f"Objeto:     {obj.name}")
+print(f"Vértices:   {num_vertices}")
+print(f"Triángulos: {num_triangulos}")
+print(f"Shape Keys: {[sk.name for sk in shape_keys]}")
+print(f"Archivo:    {ruta}")
