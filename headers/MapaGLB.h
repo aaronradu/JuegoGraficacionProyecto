@@ -18,7 +18,7 @@ typedef struct {
     float scale;
 } GlbMapScene;
 
-bool LoadGlbConfigFromTxt(const char *config_txt_path, const char *assets_dir, GlbMapConfig *out_cfg);
+bool LoadGlbConfigByKey(const char *config_txt_path, const char *assets_dir, const char *key_name, GlbMapConfig *out_cfg);
 bool LoadGlbMap(GlbMapScene *out, const char *glb_path, Vector3 default_pos, float default_scale);
 void DrawGlbMap(const GlbMapScene *map, Color tint);
 void UnloadGlbMap(GlbMapScene *map);

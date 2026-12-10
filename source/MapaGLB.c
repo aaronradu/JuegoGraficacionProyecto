@@ -12,8 +12,8 @@ static void TrimWhitespace(char *str) {
     }
 }
 
-bool LoadGlbConfigFromTxt(const char *config_txt_path, const char *assets_dir, GlbMapConfig *out_cfg) {
-    if (!config_txt_path || !out_cfg) return false;
+bool LoadGlbConfigByKey(const char *config_txt_path, const char *assets_dir, const char *key_name, GlbMapConfig *out_cfg) {
+    if (!config_txt_path || !key_name || !out_cfg) return false;
     memset(out_cfg, 0, sizeof(*out_cfg));
     out_cfg->position = (Vector3){ 0.0f, 0.0f, 0.0f };
     out_cfg->scale = 1.0f;
@@ -32,14 +32,16 @@ bool LoadGlbConfigFromTxt(const char *config_txt_path, const char *assets_dir, G
         while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
         if (*p == '\0' || *p == '#') continue;
 
+        char key[64] = {0};
         char fname[128] = {0};
         float x = 0.0f, y = 0.0f, z = 0.0f, scale = 1.0f;
-        int count = sscanf(p, "%127s %f %f %f %f", fname, &x, &y, &z, &scale);
-        if (count >= 1) {
+
+        int count = sscanf(p, "%63s %127s %f %f %f %f", key, fname, &x, &y, &z, &scale);
+        if (count >= 2 && strcmp(key, key_name) == 0) {
             TrimWhitespace(fname);
             strncpy(out_cfg->filename, fname, sizeof(out_cfg->filename) - 1);
-            if (count >= 4) out_cfg->position = (Vector3){ x, y, z };
-            if (count >= 5 && scale > 0.0f) out_cfg->scale = scale;
+            if (count >= 5) out_cfg->position = (Vector3){ x, y, z };
+            if (count >= 6 && scale > 0.0f) out_cfg->scale = scale;
             found = true;
             break;
         }
@@ -48,7 +50,7 @@ bool LoadGlbConfigFromTxt(const char *config_txt_path, const char *assets_dir, G
     fclose(f);
 
     if (!found || out_cfg->filename[0] == '\0') {
-        TraceLog(LOG_ERROR, "No se encontró ningún nombre de GLB en %s", config_txt_path);
+        TraceLog(LOG_WARNING, "No se encontró '%s' en %s", key_name, config_txt_path);
         return false;
     }
 
