@@ -10,7 +10,6 @@ void UnloadAnimatedFaceModel(AnimatedFaceModel *m) {
         UnloadTexture(m->texture);
     }
 
-    // UnloadModel libera la mesh y los materiales cargados en el modelo
     if (m->model.meshCount > 0) {
         UnloadModel(m->model);
     }
@@ -85,7 +84,7 @@ bool LoadAnimatedFaceModel(AnimatedFaceModel *out, const char *txt_path, const c
             out->shapes[s].positions[v * 3 + 1] = y;
             out->shapes[s].positions[v * 3 + 2] = z;
 
-            // Si ves la textura invertida en Y, usa: 1.0f - v_coord
+            // Si la textura sale invertida en Y, cambia v_coord por (1.0f - v_coord)
             out->shapes[s].uvs[v * 2 + 0] = u;
             out->shapes[s].uvs[v * 2 + 1] = v_coord;
         }
@@ -114,7 +113,6 @@ bool LoadAnimatedFaceModel(AnimatedFaceModel *out, const char *txt_path, const c
 
     fclose(f);
 
-    // Construir Mesh usando BASIS (índice 0)
     Mesh mesh = { 0 };
     mesh.vertexCount   = out->num_vertices;
     mesh.triangleCount = out->num_triangles;
@@ -127,7 +125,6 @@ bool LoadAnimatedFaceModel(AnimatedFaceModel *out, const char *txt_path, const c
     memcpy(mesh.texcoords, out->shapes[0].uvs,       (size_t)out->num_vertices * 2 * sizeof(float));
     memcpy(mesh.indices,   out->indices,               (size_t)out->num_triangles * 3 * sizeof(unsigned short));
 
-    // Dinámica = true para actualizar vértices por frame con Shape Keys
     UploadMesh(&mesh, true);
     out->mesh = mesh;
     out->model = LoadModelFromMesh(out->mesh);
