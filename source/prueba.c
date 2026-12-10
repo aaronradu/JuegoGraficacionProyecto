@@ -2,42 +2,39 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "ConstruirModelo.h"
+#include "MapaGLB.h"
 
 int main(void) {
-    InitWindow(960, 640, "Prueba Modelo Animado - Raylib");
+    InitWindow(960, 640, "Mapa GLB + Modelo Animado - Raylib");
     SetTargetFPS(60);
 
     Camera3D camera = {
-        .position   = (Vector3){ 0.0f, 1.5f, 6.0f },
+        .position   = (Vector3){ 0.0f, 2.0f, 7.0f },
         .target     = (Vector3){ 0.0f, 1.0f, 0.0f },
         .up         = (Vector3){ 0.0f, 1.0f, 0.0f },
         .fovy       = 45.0f,
         .projection = CAMERA_PERSPECTIVE
     };
 
+    ScenePlacement pos_mapa = { .position = { 0.0f, 0.0f, 0.0f }, .scale = 1.0f };
+    ScenePlacement pos_fondo = { .position = { 0.0f, 0.0f, 0.0f }, .scale = 1.0f };
+
+    LoadScenePlacementByName("assets/posiciones.txt", "MAPA", &pos_mapa);
+    LoadScenePlacementByName("assets/posiciones.txt", "PERSONAJE_FONDO", &pos_fondo);
+
+    GlbMapScene mapa = { 0 };
+    bool mapa_cargado = LoadGlbMap(&mapa, "assets/mapa.glb", pos_mapa.position, pos_mapa.scale);
+
     AnimatedFaceModel modelo = { 0 };
-    bool cargado = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/chess.png");
+    bool modelo_cargado = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/chess.png");
 
     int extra_shapes = modelo.num_shapes > 1 ? modelo.num_shapes - 1 : 0;
     float pesos[16] = { 0 };
 
-    bool modo_xzy = false;
-    bool wireframe = false;
-    float rot_x = 0.0f;
-    float rot_y = 0.0f;
-
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
 
-        if (IsKeyPressed(KEY_T)) modo_xzy = !modo_xzy;
-        if (IsKeyPressed(KEY_M)) wireframe = !wireframe;
-
-        if (IsKeyDown(KEY_RIGHT)) rot_y += 90.0f * dt;
-        if (IsKeyDown(KEY_LEFT))  rot_y -= 90.0f * dt;
-        if (IsKeyDown(KEY_UP))    rot_x -= 90.0f * dt;
-        if (IsKeyDown(KEY_DOWN))  rot_x += 90.0f * dt;
-
-        if (cargado && extra_shapes > 0) {
+        if (modelo_cargado && extra_shapes > 0) {
             if (IsKeyDown(KEY_ONE)) pesos[0] += dt * 1.5f;
             if (IsKeyDown(KEY_Q))   pesos[0] -= dt * 1.5f;
             if (pesos[0] < 0.0f) pesos[0] = 0.0f;
@@ -52,9 +49,6 @@ int main(void) {
 
             if (IsKeyPressed(KEY_R)) {
                 for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
-                rot_x = 0.0f;
-                rot_y = 0.0f;
-                modo_xzy = false;
             }
 
             ApplyShapeWeights(&modelo, pesos);
@@ -66,47 +60,24 @@ int main(void) {
             BeginMode3D(camera);
                 DrawGrid(10, 1.0f);
 
-                if (cargado) {
-                    Matrix rot = MatrixMultiply(
-                        MatrixRotateX(DEG2RAD * rot_x),
-                        MatrixRotateY(DEG2RAD * rot_y)
-                    );
+                if (mapa_cargado) {
+                    DrawGlbMap(&mapa, WHITE);
+                }
 
-                    if (modo_xzy) {
-                        // Intercambia Y y Z (XZY)
-                        Matrix swap_yz = MatrixMultiply(
-                            MatrixRotateX(DEG2RAD * 90.0f),
-                            MatrixScale(1.0f, 1.0f, -1.0f)
-                        );
-                        modelo.model.transform = MatrixMultiply(swap_yz, rot);
-                    } else {
-                        modelo.model.transform = rot;
-                    }
-
-                    if (wireframe) {
-                        DrawModelWires(modelo.model, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, GREEN);
-                    } else {
-                        DrawAnimatedFaceModel(&modelo, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
-                    }
-
-                    modelo.model.transform = MatrixIdentity();
+                if (modelo_cargado) {
+                    DrawAnimatedFaceModel(&modelo, pos_fondo.position, pos_fondo.scale, WHITE);
                 }
             EndMode3D();
 
-            if (cargado) {
-                DrawText("1/Q: Shape 1 | 2/W: Shape 2 | Flechas: Rotar | R: Reset", 15, 15, 18, RAYWHITE);
-                DrawText(TextFormat("T: Ejes [%s] | M: Wireframe [%s]",
-                         modo_xzy ? "XZY" : "XYZ",
-                         wireframe ? "ON" : "OFF"), 15, 42, 18, YELLOW);
-            } else {
-                DrawText("Error al cargar assets/rostro.txt o assets/chess.png", 15, 15, 20, RED);
-            }
+            DrawText(TextFormat("Mapa GLB: %s | Modelo: %s",
+                     mapa_cargado ? "OK" : "NO",
+                     modelo_cargado ? "OK" : "NO"), 15, 15, 18, RAYWHITE);
+            DrawText("Edita assets/posiciones.txt para cambiar posiciones iniciales", 15, 40, 16, YELLOW);
         EndDrawing();
     }
 
-    if (cargado) {
-        UnloadAnimatedFaceModel(&modelo);
-    }
+    if (modelo_cargado) UnloadAnimatedFaceModel(&modelo);
+    if (mapa_cargado) UnloadGlbMap(&mapa);
     CloseWindow();
     return 0;
 }
