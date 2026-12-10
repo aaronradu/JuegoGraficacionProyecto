@@ -1,5 +1,6 @@
 #include <math.h>
 #include "raylib.h"
+#include "raymath.h"
 #include "ConstruirModelo.h"
 
 int main(void) {
@@ -15,14 +16,26 @@ int main(void) {
     };
 
     AnimatedFaceModel modelo = { 0 };
-    // Ajusta estas rutas según los archivos que pongas dentro de assets/
-    bool cargado = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/textura.png");
+    bool cargado = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/chess.png");
 
     int extra_shapes = modelo.num_shapes > 1 ? modelo.num_shapes - 1 : 0;
     float pesos[16] = { 0 };
 
+    bool modo_xzy = false;
+    bool wireframe = false;
+    float rot_x = 0.0f;
+    float rot_y = 0.0f;
+
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
+
+        if (IsKeyPressed(KEY_T)) modo_xzy = !modo_xzy;
+        if (IsKeyPressed(KEY_M)) wireframe = !wireframe;
+
+        if (IsKeyDown(KEY_RIGHT)) rot_y += 90.0f * dt;
+        if (IsKeyDown(KEY_LEFT))  rot_y -= 90.0f * dt;
+        if (IsKeyDown(KEY_UP))    rot_x -= 90.0f * dt;
+        if (IsKeyDown(KEY_DOWN))  rot_x += 90.0f * dt;
 
         if (cargado && extra_shapes > 0) {
             if (IsKeyDown(KEY_ONE)) pesos[0] += dt * 1.5f;
@@ -39,6 +52,9 @@ int main(void) {
 
             if (IsKeyPressed(KEY_R)) {
                 for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
+                rot_x = 0.0f;
+                rot_y = 0.0f;
+                modo_xzy = false;
             }
 
             ApplyShapeWeights(&modelo, pesos);
@@ -49,15 +65,41 @@ int main(void) {
 
             BeginMode3D(camera);
                 DrawGrid(10, 1.0f);
+
                 if (cargado) {
-                    DrawAnimatedFaceModel(&modelo, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
+                    Matrix rot = MatrixMultiply(
+                        MatrixRotateX(DEG2RAD * rot_x),
+                        MatrixRotateY(DEG2RAD * rot_y)
+                    );
+
+                    if (modo_xzy) {
+                        // Intercambia Y y Z (XZY)
+                        Matrix swap_yz = MatrixMultiply(
+                            MatrixRotateX(DEG2RAD * 90.0f),
+                            MatrixScale(1.0f, 1.0f, -1.0f)
+                        );
+                        modelo.model.transform = MatrixMultiply(swap_yz, rot);
+                    } else {
+                        modelo.model.transform = rot;
+                    }
+
+                    if (wireframe) {
+                        DrawModelWires(modelo.model, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, GREEN);
+                    } else {
+                        DrawAnimatedFaceModel(&modelo, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, WHITE);
+                    }
+
+                    modelo.model.transform = MatrixIdentity();
                 }
             EndMode3D();
 
             if (cargado) {
-                DrawText("1/Q: Shape 1 | 2/W: Shape 2 | R: Reset", 15, 15, 20, RAYWHITE);
+                DrawText("1/Q: Shape 1 | 2/W: Shape 2 | Flechas: Rotar | R: Reset", 15, 15, 18, RAYWHITE);
+                DrawText(TextFormat("T: Ejes [%s] | M: Wireframe [%s]",
+                         modo_xzy ? "XZY" : "XYZ",
+                         wireframe ? "ON" : "OFF"), 15, 42, 18, YELLOW);
             } else {
-                DrawText("Error al cargar assets/rostro.txt o assets/textura.png", 15, 15, 20, RED);
+                DrawText("Error al cargar assets/rostro.txt o assets/chess.png", 15, 15, 20, RED);
             }
         EndDrawing();
     }

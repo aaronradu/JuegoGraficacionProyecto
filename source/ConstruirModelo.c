@@ -1,7 +1,60 @@
 #include "ConstruirModelo.h"
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+static void RecalculateMeshNormals(Mesh *mesh) {
+    if (!mesh || !mesh->vertices || !mesh->indices || mesh->vertexCount <= 0 || mesh->triangleCount <= 0) {
+        return;
+    }
+
+    if (!mesh->normals) {
+        mesh->normals = calloc((size_t)mesh->vertexCount * 3, sizeof(float));
+        if (!mesh->normals) return;
+    } else {
+        memset(mesh->normals, 0, (size_t)mesh->vertexCount * 3 * sizeof(float));
+    }
+
+    for (int t = 0; t < mesh->triangleCount; t++) {
+        unsigned short i0 = mesh->indices[t * 3 + 0];
+        unsigned short i1 = mesh->indices[t * 3 + 1];
+        unsigned short i2 = mesh->indices[t * 3 + 2];
+
+        float *v0 = &mesh->vertices[i0 * 3];
+        float *v1 = &mesh->vertices[i1 * 3];
+        float *v2 = &mesh->vertices[i2 * 3];
+
+        float e1x = v1[0] - v0[0], e1y = v1[1] - v0[1], e1z = v1[2] - v0[2];
+        float e2x = v2[0] - v0[0], e2y = v2[1] - v0[1], e2z = v2[2] - v0[2];
+
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+
+        unsigned short idx[3] = { i0, i1, i2 };
+        for (int k = 0; k < 3; k++) {
+            unsigned short vi = idx[k];
+            mesh->normals[vi * 3 + 0] += nx;
+            mesh->normals[vi * 3 + 1] += ny;
+            mesh->normals[vi * 3 + 2] += nz;
+        }
+    }
+
+    for (int v = 0; v < mesh->vertexCount; v++) {
+        float *n = &mesh->normals[v * 3];
+        float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len > 1e-6f) {
+            n[0] /= len;
+            n[1] /= len;
+            n[2] /= len;
+        } else {
+            n[0] = 0.0f;
+            n[1] = 1.0f;
+            n[2] = 0.0f;
+        }
+    }
+}
 
 void UnloadAnimatedFaceModel(AnimatedFaceModel *m) {
     if (!m) return;
@@ -84,9 +137,9 @@ bool LoadAnimatedFaceModel(AnimatedFaceModel *out, const char *txt_path, const c
             out->shapes[s].positions[v * 3 + 1] = y;
             out->shapes[s].positions[v * 3 + 2] = z;
 
-            // Si la textura sale invertida en Y, cambia v_coord por (1.0f - v_coord)
+            // Corregido para evitar que quede espejada en Y respecto a Blender
             out->shapes[s].uvs[v * 2 + 0] = u;
-            out->shapes[s].uvs[v * 2 + 1] = v_coord;
+            out->shapes[s].uvs[v * 2 + 1] = 1.0f - v_coord;
         }
     }
 
@@ -124,6 +177,8 @@ bool LoadAnimatedFaceModel(AnimatedFaceModel *out, const char *txt_path, const c
     memcpy(mesh.vertices,  out->shapes[0].positions, (size_t)out->num_vertices * 3 * sizeof(float));
     memcpy(mesh.texcoords, out->shapes[0].uvs,       (size_t)out->num_vertices * 2 * sizeof(float));
     memcpy(mesh.indices,   out->indices,               (size_t)out->num_triangles * 3 * sizeof(unsigned short));
+
+    RecalculateMeshNormals(&mesh);
 
     UploadMesh(&mesh, true);
     out->mesh = mesh;
@@ -168,7 +223,10 @@ void ApplyShapeWeights(AnimatedFaceModel *m, const float *weights) {
         dst[v * 3 + 2] = pz;
     }
 
+    RecalculateMeshNormals(&m->mesh);
+
     UpdateMeshBuffer(m->mesh, 0, m->mesh.vertices, m->num_vertices * 3 * sizeof(float), 0);
+    UpdateMeshBuffer(m->mesh, 2, m->mesh.normals,  m->num_vertices * 3 * sizeof(float), 0);
 }
 
 void DrawAnimatedFaceModel(const AnimatedFaceModel *m, Vector3 position, float scale, Color tint) {

@@ -27,4 +27,4 @@ void ApplyShapeWeights(AnimatedFaceModel *m, const float *weights);
 void DrawAnimatedFaceModel(const AnimatedFaceModel *m, Vector3 position, float scale, Color tint);
 void UnloadAnimatedFaceModel(AnimatedFaceModel *m);
 
-#endif 
+#endif // CONSTRUIR_MODELO_H
