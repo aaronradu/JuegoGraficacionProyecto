@@ -1,0 +1,418 @@
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include "raylib.h"
+#include "raymath.h"
+#include "ConstruirModelo.h"
+#include "MapaGLB.h"
+
+typedef enum {
+    SECCION_1_ANIMACION = 0,
+    SECCION_2_JUEGO,
+    SECCION_3_FIN
+} SeccionJuego;
+
+typedef struct {
+    bool activo;
+    Vector3 pos;
+    Vector3 vel;
+    float vida;
+} Huevo;
+
+static bool CargarCamaraGuardada(const char *path, Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '\0' || *p == '#') continue;
+
+        float px, py, pz, tx, ty, tz, fov;
+        if (sscanf(p, "%f %f %f %f %f %f %f", &px, &py, &pz, &tx, &ty, &tz, &fov) == 7) {
+            *out_pos = (Vector3){ px, py, pz };
+            *out_target = (Vector3){ tx, ty, tz };
+            if (fov >= 15.0f && fov <= 110.0f) {
+                *out_fov = fov;
+            }
+            fclose(f);
+            return true;
+        }
+    }
+
+    fclose(f);
+    return false;
+}
+
+static bool CargarUbicacionModelo(const char *path, Vector3 *out_pos, float *out_scale, float *out_rot_x, float *out_rot_y) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '\0' || *p == '#') continue;
+
+        float x, y, z, scale = 1.0f, rx = 0.0f, ry = 0.0f;
+        int count = sscanf(p, "%f %f %f %f %f %f", &x, &y, &z, &scale, &rx, &ry);
+        if (count >= 3) {
+            *out_pos = (Vector3){ x, y, z };
+            if (count >= 4 && scale > 0.0f) *out_scale = scale;
+            if (count >= 5) *out_rot_x = rx;
+            if (count >= 6) *out_rot_y = ry;
+            fclose(f);
+            return true;
+        }
+    }
+
+    fclose(f);
+    return false;
+}
+
+static bool CargarAreaGuardada(const char *path, float *min_x, float *max_x, float *min_z, float *max_z) {
+    FILE *f = fopen(path, "r");
+    if (!f) return false;
+
+    char line[512];
+    while (fgets(line, sizeof(line), f) != NULL) {
+        char *p = line;
+        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
+        if (*p == '\0' || *p == '#') continue;
+
+        float x0, x1, z0, z1;
+        if (sscanf(p, "%f %f %f %f", &x0, &x1, &z0, &z1) == 4) {
+            *min_x = fminf(x0, x1);
+            *max_x = fmaxf(x0, x1);
+            *min_z = fminf(z0, z1);
+            *max_z = fmaxf(z0, z1);
+            fclose(f);
+            return true;
+        }
+    }
+
+    fclose(f);
+    return false;
+}
+
+static void DispararHuevoSinLimite(Huevo **huevos, int *count, int *cap, Vector3 pj_pos, float pj_rot_y) {
+    if (!huevos || !count || !cap) return;
+
+    // Reutilizar alguno inactivo si existe para evitar crecer sin necesidad
+    for (int i = 0; i < *count; i++) {
+        if (!(*huevos)[i].activo) {
+            float dir_z = (fabsf(pj_rot_y - 180.0f) < 1.0f) ? 1.0f : -1.0f;
+            (*huevos)[i].activo = true;
+            (*huevos)[i].pos = (Vector3){ pj_pos.x, pj_pos.y + 0.5f, pj_pos.z + dir_z * 0.5f };
+            (*huevos)[i].vel = (Vector3){ 0.0f, 3.5f, dir_z * 11.0f };
+            (*huevos)[i].vida = 5.0f;
+            return;
+        }
+    }
+
+    if (*count >= *cap) {
+        int nuevo_cap = (*cap > 0) ? (*cap * 2) : 64;
+        Huevo *nuevo = realloc(*huevos, (size_t)nuevo_cap * sizeof(Huevo));
+        if (!nuevo) return;
+        *huevos = nuevo;
+        *cap = nuevo_cap;
+    }
+
+    float dir_z = (fabsf(pj_rot_y - 180.0f) < 1.0f) ? 1.0f : -1.0f;
+    (*huevos)[*count].activo = true;
+    (*huevos)[*count].pos = (Vector3){ pj_pos.x, pj_pos.y + 0.5f, pj_pos.z + dir_z * 0.5f };
+    (*huevos)[*count].vel = (Vector3){ 0.0f, 3.5f, dir_z * 11.0f };
+    (*huevos)[*count].vida = 5.0f;
+    (*count)++;
+}
+
+static void DibujarBarraVidaPollo(float vida_actual, float vida_max) {
+    float ratio = (vida_max > 0.0f) ? Clamp(vida_actual / vida_max, 0.0f, 1.0f) : 0.0f;
+    int x = 15;
+    int y = 72;
+    int ancho = 240;
+    int alto = 22;
+
+    DrawRectangle(x, y, ancho, alto, (Color){ 40, 45, 55, 255 });
+    Color color_vida = (ratio > 0.5f) ? GREEN : (ratio > 0.25f ? ORANGE : RED);
+    DrawRectangle(x + 2, y + 2, (int)((ancho - 4) * ratio), alto - 4, color_vida);
+    DrawRectangleLines(x, y, ancho, alto, RAYWHITE);
+    DrawText(TextFormat("Vida Pollo: %.0f / %.0f", vida_actual, vida_max), x + 8, y + 3, 16, RAYWHITE);
+}
+
+int main(void) {
+    InitWindow(960, 640, "Juego - Raylib");
+    SetTargetFPS(60);
+
+    Vector3 cam_pos = { 0.0f, 4.0f, 10.0f };
+    Vector3 cam_target = { 0.0f, 1.0f, 0.0f };
+    float fov = 45.0f;
+    CargarCamaraGuardada("assets/camara_inicial.txt", &cam_pos, &cam_target, &fov);
+
+    Camera3D camera = {
+        .position   = cam_pos,
+        .target     = cam_target,
+        .up         = (Vector3){ 0.0f, 1.0f, 0.0f },
+        .fovy       = fov,
+        .projection = CAMERA_PERSPECTIVE
+    };
+
+    GlbMapConfig cfg_mapa = { 0 };
+    GlbMapConfig cfg_personaje = { 0 };
+    GlbMapScene mapa = { 0 };
+    GlbMapScene personaje = { 0 };
+
+    bool cfg_mapa_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "MAPA", &cfg_mapa);
+    bool mapa_ok = cfg_mapa_ok && LoadGlbMap(&mapa, cfg_mapa.filepath, cfg_mapa.position, cfg_mapa.scale);
+
+    bool cfg_pers_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "PERSONAJE", &cfg_personaje);
+    bool personaje_ok = cfg_pers_ok && LoadGlbMap(&personaje, cfg_personaje.filepath, cfg_personaje.position, cfg_personaje.scale);
+
+    AnimatedFaceModel modelo = { 0 };
+    bool modelo_ok = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/chess.png");
+    int extra_shapes = modelo.num_shapes > 1 ? modelo.num_shapes - 1 : 0;
+    float pesos[16] = { 0 };
+
+    Vector3 mod_ini_pos = { 0.0f, 1.0f, -2.0f };
+    float mod_ini_scale = 1.0f;
+    float mod_ini_rx = 0.0f;
+    float mod_ini_ry = 0.0f;
+    CargarUbicacionModelo("assets/ubicacion_modelo.txt", &mod_ini_pos, &mod_ini_scale, &mod_ini_rx, &mod_ini_ry);
+
+    Vector3 mod_fin_pos = mod_ini_pos;
+    float mod_fin_scale = mod_ini_scale;
+    float mod_fin_rx = mod_ini_rx;
+    float mod_fin_ry = mod_ini_ry;
+    CargarUbicacionModelo("assets/ubicacion_final_modelo.txt", &mod_fin_pos, &mod_fin_scale, &mod_fin_rx, &mod_fin_ry);
+
+    float area_min_x = -5.0f;
+    float area_max_x =  5.0f;
+    float area_min_z = -5.0f;
+    float area_max_z =  5.0f;
+    CargarAreaGuardada("assets/area_juego.txt", &area_min_x, &area_max_x, &area_min_z, &area_max_z);
+
+    Vector3 pj_pos = personaje_ok ? personaje.position : (Vector3){ 0.0f, 0.0f, 0.0f };
+    pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);
+    pj_pos.z = Clamp(pj_pos.z, area_min_z, area_max_z);
+    float pj_base_y = pj_pos.y;
+    float pj_vel_y = 0.0f;
+    bool en_suelo = true;
+    float pj_rot_y = 0.0f;
+
+    float vida_max = 100.0f;
+    float vida_pollo = vida_max;
+
+    Huevo *huevos = NULL;
+    int num_huevos = 0;
+    int cap_huevos = 0;
+
+    SeccionJuego seccion = SECCION_1_ANIMACION;
+    const float duracion_sec1 = 10.0f;
+    const float duracion_ultimo_segundo_sk = 1.0f; // Solo el ultimo segundo de los 10s
+    float tiempo_sec1 = 0.0f;
+    float tiempo_sec2 = 60.0f;
+    float cartel_round1_timer = 0.0f;
+
+    Vector3 mod_actual_pos = mod_ini_pos;
+    float mod_actual_scale = mod_ini_scale;
+    float mod_actual_rx = mod_ini_rx;
+    float mod_actual_ry = mod_ini_ry;
+
+    while (!WindowShouldClose()) {
+        float dt = GetFrameTime();
+
+        if (cartel_round1_timer > 0.0f) {
+            cartel_round1_timer -= dt;
+            if (cartel_round1_timer < 0.0f) cartel_round1_timer = 0.0f;
+        }
+
+        if (seccion == SECCION_1_ANIMACION) {
+            tiempo_sec1 += dt;
+            float t_general = Clamp(tiempo_sec1 / duracion_sec1, 0.0f, 1.0f);
+
+            // Posicion, rotacion y escala ocurren a lo largo de los 10 segundos
+            mod_actual_pos = Vector3Lerp(mod_ini_pos, mod_fin_pos, t_general);
+            mod_actual_scale = Lerp(mod_ini_scale, mod_fin_scale, t_general);
+            mod_actual_rx = Lerp(mod_ini_rx, mod_fin_rx, t_general);
+            mod_actual_ry = Lerp(mod_ini_ry, mod_fin_ry, t_general);
+
+            // Shape key ocurre unicamente en el ultimo segundo (de 9.0s a 10.0s)
+            float inicio_sk = duracion_sec1 - duracion_ultimo_segundo_sk;
+            float t_sk = 0.0f;
+            if (tiempo_sec1 >= inicio_sk) {
+                t_sk = Clamp((tiempo_sec1 - inicio_sk) / duracion_ultimo_segundo_sk, 0.0f, 1.0f);
+            }
+
+            if (modelo_ok && extra_shapes > 0) {
+                for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
+                pesos[0] = t_sk;
+                ApplyShapeWeights(&modelo, pesos);
+            }
+
+            if (tiempo_sec1 >= duracion_sec1 || IsKeyPressed(KEY_ENTER)) {
+                mod_actual_pos = mod_fin_pos;
+                mod_actual_scale = mod_fin_scale;
+                mod_actual_rx = mod_fin_rx;
+                mod_actual_ry = mod_fin_ry;
+                if (modelo_ok && extra_shapes > 0) {
+                    pesos[0] = 1.0f;
+                    ApplyShapeWeights(&modelo, pesos);
+                }
+                tiempo_sec2 = 60.0f;
+                vida_pollo = vida_max;
+                cartel_round1_timer = 2.0f;
+                seccion = SECCION_2_JUEGO;
+            }
+        } else if (seccion == SECCION_2_JUEGO) {
+            tiempo_sec2 -= dt;
+            if (tiempo_sec2 <= 0.0f) {
+                tiempo_sec2 = 0.0f;
+                seccion = SECCION_3_FIN;
+            }
+
+            float vel_z = 5.0f;
+            if (IsKeyDown(KEY_D)) {
+                pj_pos.z -= vel_z * dt;
+                pj_rot_y = 0.0f;
+            }
+            if (IsKeyDown(KEY_A)) {
+                pj_pos.z += vel_z * dt;
+                pj_rot_y = 180.0f;
+            }
+
+            if (IsKeyPressed(KEY_SPACE) && en_suelo) {
+                pj_vel_y = 7.5f;
+                en_suelo = false;
+            }
+
+            // Disparar huevos sin limite con S
+            if (IsKeyPressed(KEY_S)) {
+                DispararHuevoSinLimite(&huevos, &num_huevos, &cap_huevos, pj_pos, pj_rot_y);
+            }
+
+            // Prueba de dano al pollo con H (puedes conectarlo a colisiones reales despues)
+            if (IsKeyPressed(KEY_H)) {
+                vida_pollo -= 10.0f;
+                if (vida_pollo <= 0.0f) {
+                    vida_pollo = 0.0f;
+                    seccion = SECCION_3_FIN;
+                }
+            }
+
+            float gravedad = -18.0f;
+            pj_vel_y += gravedad * dt;
+            pj_pos.y += pj_vel_y * dt;
+
+            if (pj_pos.y <= pj_base_y) {
+                pj_pos.y = pj_base_y;
+                pj_vel_y = 0.0f;
+                en_suelo = true;
+            }
+
+            pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);
+            pj_pos.z = Clamp(pj_pos.z, area_min_z, area_max_z);
+
+            for (int i = 0; i < num_huevos; i++) {
+                if (huevos[i].activo) {
+                    huevos[i].vida -= dt;
+                    huevos[i].vel.y += gravedad * dt;
+                    huevos[i].pos = Vector3Add(huevos[i].pos, Vector3Scale(huevos[i].vel, dt));
+
+                    if (huevos[i].pos.y <= pj_base_y || huevos[i].vida <= 0.0f) {
+                        huevos[i].activo = false;
+                    }
+                }
+            }
+        } else if (seccion == SECCION_3_FIN) {
+            if (IsKeyPressed(KEY_R)) {
+                tiempo_sec1 = 0.0f;
+                tiempo_sec2 = 60.0f;
+                cartel_round1_timer = 0.0f;
+                vida_pollo = vida_max;
+                pj_pos = personaje_ok ? personaje.position : (Vector3){ 0.0f, 0.0f, 0.0f };
+                pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);
+                pj_pos.z = Clamp(pj_pos.z, area_min_z, area_max_z);
+                pj_vel_y = 0.0f;
+                en_suelo = true;
+                pj_rot_y = 0.0f;
+                for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
+                for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
+                seccion = SECCION_1_ANIMACION;
+            }
+        }
+
+        BeginDrawing();
+            ClearBackground((Color){ 25, 30, 40, 255 });
+
+            if (seccion == SECCION_3_FIN) {
+                const char *titulo = "Fin de juego";
+                int ancho = MeasureText(titulo, 48);
+                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 40, 48, RAYWHITE);
+
+                const char *sub = "Presiona R para reiniciar";
+                int ancho_sub = MeasureText(sub, 20);
+                DrawText(sub, (GetScreenWidth() - ancho_sub) / 2, GetScreenHeight() / 2 + 25, 20, YELLOW);
+            } else {
+                BeginMode3D(camera);
+                    DrawGrid(20, 1.0f);
+
+                    if (mapa_ok) {
+                        DrawGlbMap(&mapa, WHITE);
+                    }
+
+                    if (personaje_ok) {
+                        personaje.model.transform = MatrixRotateY(DEG2RAD * pj_rot_y);
+                        DrawModel(personaje.model, pj_pos, personaje.scale, WHITE);
+                        personaje.model.transform = MatrixIdentity();
+                    }
+
+                    for (int i = 0; i < num_huevos; i++) {
+                        if (huevos[i].activo) {
+                            DrawSphere(huevos[i].pos, 0.16f, RAYWHITE);
+                        }
+                    }
+
+                    if (modelo_ok) {
+                        modelo.model.transform = MatrixMultiply(
+                            MatrixRotateX(DEG2RAD * mod_actual_rx),
+                            MatrixRotateY(DEG2RAD * mod_actual_ry)
+                        );
+                        DrawAnimatedFaceModel(&modelo, mod_actual_pos, mod_actual_scale, WHITE);
+                        modelo.model.transform = MatrixIdentity();
+                    }
+                EndMode3D();
+
+                if (seccion == SECCION_1_ANIMACION) {
+                    DrawText(TextFormat("SECCION 1: %.1f / %.1f s (SK en ultimo %.0fs)",
+                             tiempo_sec1, duracion_sec1, duracion_ultimo_segundo_sk),
+                             15, 15, 20, SKYBLUE);
+                    DrawText("ENTER para saltar a ROUND 1", 15, 42, 16, YELLOW);
+                } else if (seccion == SECCION_2_JUEGO) {
+                    DrawText(TextFormat("SECCION 2 | Tiempo restante: %.1f s", tiempo_sec2),
+                             15, 15, 22, GREEN);
+                    DrawText("D: Adelante | A: Atras | S: Disparar huevo (sin limite) | ESPACIO: Saltar",
+                             15, 44, 16, YELLOW);
+                    DibujarBarraVidaPollo(vida_pollo, vida_max);
+
+                    if (cartel_round1_timer > 0.0f) {
+                        const char *round_txt = "ROUND 1";
+                        int w_txt = MeasureText(round_txt, 56);
+                        int x_txt = (GetScreenWidth() - w_txt) / 2;
+                        int y_txt = GetScreenHeight() / 2 - 40;
+                        DrawRectangle(x_txt - 24, y_txt - 12, w_txt + 48, 80, Fade(BLACK, 0.65f));
+                        DrawText(round_txt, x_txt, y_txt, 56, GOLD);
+                    }
+                }
+            }
+        EndDrawing();
+    }
+
+    free(huevos);
+    if (modelo_ok) UnloadAnimatedFaceModel(&modelo);
+    if (personaje_ok) UnloadGlbMap(&personaje);
+    if (mapa_ok) UnloadGlbMap(&mapa);
+    CloseWindow();
+    return 0;
+}
