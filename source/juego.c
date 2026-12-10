@@ -4,15 +4,19 @@
 #include <string.h>
 #include "raylib.h"
 #include "raymath.h"
+#include "rlgl.h"
 #include "ConstruirModelo.h"
 #include "MapaGLB.h"
-//hola
-#define MAX_CAJAS_OBSTACULO 2
+
+#define MAX_MANOS_OBSTACULO 2
+#define TOTAL_RONDAS 3
 
 typedef enum {
     SECCION_1_ANIMACION = 0,
     SECCION_2_JUEGO,
-    SECCION_3_FIN
+    SECCION_PAUSA,
+    SECCION_VICTORIA,
+    SECCION_DERROTA
 } SeccionJuego;
 
 typedef struct {
@@ -24,14 +28,57 @@ typedef struct {
 
 typedef struct {
     bool activa;
-    bool es_caja_arriba; // true = altura de salto, false = altura del pollo
+    bool es_mano_arriba;   // true = altura de salto, false = altura del pollo
+    bool espejo_eje_mov;   // true = escala -1 en la direccion en que se mueven (eje Z)
     Vector3 pos;
-    Vector3 tam;
+    Vector3 tam_colision;
+    float escala_visual;
+    float rot_z;           // Rotacion actual sobre el eje Z
     float min_eje;
     float max_eje;
+    float velocidad_base;
     float velocidad;
     int dir; // -1 o 1
-} CajaObstaculo;
+} ManoObstaculo;
+
+typedef struct {
+    int numero;
+    float mult_velocidad_manos;
+    float cadencia_disparo;
+    float vida_jefe;
+    float duracion_segundos;
+} ConfigRonda;
+
+static ConfigRonda ObtenerConfigRonda(int ronda) {
+    if (ronda <= 1) {
+        // Ronda 1: mas lenta
+        return (ConfigRonda){
+            .numero = 1,
+            .mult_velocidad_manos = 0.65f,
+            .cadencia_disparo = 0.55f,
+            .vida_jefe = 80.0f,
+            .duracion_segundos = 60.0f
+        };
+    } else if (ronda == 2) {
+        // Ronda 2: velocidad actual
+        return (ConfigRonda){
+            .numero = 2,
+            .mult_velocidad_manos = 1.0f,
+            .cadencia_disparo = 0.55f,
+            .vida_jefe = 100.0f,
+            .duracion_segundos = 60.0f
+        };
+    } else {
+        // Ronda 3: ligeramente mas rapida y mejor cadencia de tiro de huevos
+        return (ConfigRonda){
+            .numero = 3,
+            .mult_velocidad_manos = 1.25f,
+            .cadencia_disparo = 0.25f,
+            .vida_jefe = 120.0f,
+            .duracion_segundos = 60.0f
+        };
+    }
+}
 
 static bool CargarCamaraGuardada(const char *path, Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
     FILE *f = fopen(path, "r");
@@ -140,7 +187,13 @@ static void DispararHuevoSinLimite(Huevo **huevos, int *count, int *cap, Vector3
     (*count)++;
 }
 
-static void InicializarCajasObstaculo(CajaObstaculo cajas[MAX_CAJAS_OBSTACULO], float pj_x, float pj_base_y, float min_z, float max_z) {
+static void AplicarVelocidadRondaManos(ManoObstaculo manos[MAX_MANOS_OBSTACULO], float mult_vel) {
+    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+        manos[m].velocidad = manos[m].velocidad_base * mult_vel;
+    }
+}
+
+static void InicializarManosObstaculo(ManoObstaculo manos[MAX_MANOS_OBSTACULO], float pj_x, float pj_base_y, float min_z, float max_z, float mult_vel) {
     float margen = 0.8f;
     float z_min = fminf(min_z, max_z) + margen;
     float z_max = fmaxf(min_z, max_z) - margen;
@@ -149,31 +202,210 @@ static void InicializarCajasObstaculo(CajaObstaculo cajas[MAX_CAJAS_OBSTACULO], 
         z_max = max_z;
     }
 
-    // Caja 0: ARRIBA (a la altura de salto, permite pasar por debajo sin saltar)
-    cajas[0].activa = true;
-    cajas[0].es_caja_arriba = true;
-    cajas[0].tam = (Vector3){ 1.2f, 0.7f, 1.2f };
-    cajas[0].pos = (Vector3){ pj_x, pj_base_y + 1.85f, z_min + 1.0f };
-    cajas[0].min_eje = z_min;
-    cajas[0].max_eje = z_max;
-    cajas[0].velocidad = 3.6f;
-    cajas[0].dir = 1;
+    // Mano 0: ARRIBA (altura de salto, mano izquierda con -1 en el eje de movimiento Z)
+    manos[0].activa = true;
+    manos[0].es_mano_arriba = true;
+    manos[0].espejo_eje_mov = true;
+    manos[0].escala_visual = 1.0f;
+    manos[0].tam_colision = (Vector3){ 1.2f, 0.7f, 1.2f };
+    manos[0].pos = (Vector3){ pj_x, pj_base_y + 1.85f, z_min + 1.0f };
+    manos[0].min_eje = z_min;
+    manos[0].max_eje = z_max;
+    manos[0].velocidad_base = 3.6f;
+    manos[0].dir = 1;
+    manos[0].rot_z = 180.0f;
 
-    // Caja 1: ABAJO (a la altura del pollo, se puede saltar con ESPACIO)
-    cajas[1].activa = true;
-    cajas[1].es_caja_arriba = false;
-    cajas[1].tam = (Vector3){ 1.2f, 0.8f, 1.2f };
-    cajas[1].pos = (Vector3){ pj_x, pj_base_y + 0.4f, z_max - 1.0f };
-    cajas[1].min_eje = z_min;
-    cajas[1].max_eje = z_max;
-    cajas[1].velocidad = 3.0f;
-    cajas[1].dir = -1;
+    // Mano 1: ABAJO (altura del pollo, se puede saltar con ESPACIO)
+    manos[1].activa = true;
+    manos[1].es_mano_arriba = false;
+    manos[1].espejo_eje_mov = false;
+    manos[1].escala_visual = 1.0f;
+    manos[1].tam_colision = (Vector3){ 1.2f, 0.8f, 1.2f };
+    manos[1].pos = (Vector3){ pj_x, pj_base_y + 0.4f, z_max - 1.0f };
+    manos[1].min_eje = z_min;
+    manos[1].max_eje = z_max;
+    manos[1].velocidad_base = 3.0f;
+    manos[1].dir = -1;
+    manos[1].rot_z = 0.0f;
+
+    AplicarVelocidadRondaManos(manos, mult_vel);
 }
 
-static BoundingBox ObtenerBoundingBoxCaja(const CajaObstaculo *c) {
+static void PrepararRonda(
+    int ronda_num,
+    ManoObstaculo manos[MAX_MANOS_OBSTACULO],
+    float pj_x,
+    float pj_base_y,
+    float min_z,
+    float max_z,
+    float *out_tiempo_ronda,
+    float *out_vida_jefe,
+    float *out_vida_jefe_max,
+    float *out_cadencia_disparo,
+    float *out_cooldown_disparo,
+    float *out_cartel_timer,
+    Huevo *huevos,
+    int num_huevos
+) {
+    ConfigRonda cfg = ObtenerConfigRonda(ronda_num);
+    InicializarManosObstaculo(manos, pj_x, pj_base_y, min_z, max_z, cfg.mult_velocidad_manos);
+
+    *out_tiempo_ronda = cfg.duracion_segundos;
+    *out_vida_jefe_max = cfg.vida_jefe;
+    *out_vida_jefe = cfg.vida_jefe;
+    *out_cadencia_disparo = cfg.cadencia_disparo;
+    *out_cooldown_disparo = 0.0f;
+    *out_cartel_timer = 2.0f;
+
+    for (int i = 0; i < num_huevos; i++) {
+        huevos[i].activo = false;
+    }
+}
+
+static void ReiniciarPartidaCompleta(
+    bool personaje_ok,
+    GlbMapScene *personaje,
+    float area_min_x, float area_max_x, float area_min_z, float area_max_z,
+    float pj_base_y,
+    Vector3 *pj_pos, float *pj_vel_y, bool *en_suelo, float *pj_rot_y,
+    float vida_max, float *vida_pollo, float *invuln_pollo_timer,
+    int *ronda_actual, float *vida_jefe, float *vida_jefe_max,
+    float *cadencia_disparo, float *cooldown_disparo,
+    float *tiempo_sec1, float *tiempo_sec2, float *cartel_ronda_timer,
+    ManoObstaculo manos[MAX_MANOS_OBSTACULO],
+    Huevo *huevos, int num_huevos,
+    float pesos[16],
+    SeccionJuego *seccion
+) {
+    *tiempo_sec1 = 0.0f;
+    *ronda_actual = 1;
+    ConfigRonda cfg_reset = ObtenerConfigRonda(1);
+    *tiempo_sec2 = cfg_reset.duracion_segundos;
+    *cartel_ronda_timer = 0.0f;
+    *vida_pollo = vida_max;
+    *vida_jefe_max = cfg_reset.vida_jefe;
+    *vida_jefe = cfg_reset.vida_jefe;
+    *cadencia_disparo = cfg_reset.cadencia_disparo;
+    *invuln_pollo_timer = 0.0f;
+    *cooldown_disparo = 0.0f;
+
+    Vector3 pos_ini = personaje_ok ? personaje->position : (Vector3){ 0.0f, 0.0f, 0.0f };
+    pos_ini.x = Clamp(pos_ini.x, area_min_x, area_max_x);
+    pos_ini.z = Clamp(pos_ini.z, area_min_z, area_max_z);
+    *pj_pos = pos_ini;
+    *pj_vel_y = 0.0f;
+    *en_suelo = true;
+    *pj_rot_y = 0.0f;
+
+    InicializarManosObstaculo(manos, pj_pos->x, pj_base_y, area_min_z, area_max_z, cfg_reset.mult_velocidad_manos);
+    for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
+    for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
+    *seccion = SECCION_1_ANIMACION;
+}
+
+static bool DibujarBotonUI(Rectangle rect, const char *texto, Color base_col, Color hover_col, Color texto_col) {
+    Vector2 mouse = GetMousePosition();
+    bool hover = CheckCollisionPointRec(mouse, rect);
+    Color col = hover ? hover_col : base_col;
+
+    DrawRectangleRec(rect, col);
+    DrawRectangleLinesEx(rect, 2.0f, RAYWHITE);
+
+    int font_size = 20;
+    int tw = MeasureText(texto, font_size);
+    int tx = (int)(rect.x + (rect.width - tw) * 0.5f);
+    int ty = (int)(rect.y + (rect.height - font_size) * 0.5f);
+    DrawText(texto, tx, ty, font_size, texto_col);
+
+    return hover && IsMouseButtonPressed(MOUSE_LEFT_BUTTON);
+}
+
+static Color CalcularTintLuzSol(Color base, Vector3 normal_approx, Vector3 dir_hacia_sol) {
+    float ndotl = fmaxf(0.0f, Vector3DotProduct(Vector3Normalize(normal_approx), Vector3Normalize(dir_hacia_sol)));
+    float luz = 0.55f + 0.45f * ndotl;
+    float r = Clamp((base.r / 255.0f) * luz * 1.04f, 0.0f, 1.0f);
+    float g = Clamp((base.g / 255.0f) * luz * 1.00f, 0.0f, 1.0f);
+    float b = Clamp((base.b / 255.0f) * luz * 0.90f, 0.0f, 1.0f);
+    return (Color){
+        (unsigned char)(r * 255.0f),
+        (unsigned char)(g * 255.0f),
+        (unsigned char)(b * 255.0f),
+        base.a
+    };
+}
+
+static void DibujarManoObstaculo(const GlbMapScene *mano_scene, const ManoObstaculo *m, Vector3 dir_hacia_sol) {
+    if (!mano_scene || mano_scene->model.meshCount == 0 || !m || !m->activa) return;
+
+    float base_scale = mano_scene->scale * m->escala_visual;
+    float sx = base_scale;
+    float sy = base_scale;
+    // Escala -1 en el eje de movimiento (eje Z)
+    float sz = (m->espejo_eje_mov ? -1.0f : 1.0f) * base_scale;
+
+    Matrix mat_scale = MatrixScale(sx, sy, sz);
+    Matrix mat_rot_z = MatrixRotateZ(DEG2RAD * m->rot_z);
+    Matrix mat_trans = MatrixTranslate(m->pos.x, m->pos.y, m->pos.z);
+
+    Model temp = mano_scene->model;
+    temp.transform = MatrixMultiply(MatrixMultiply(mat_scale, mat_rot_z), mat_trans);
+
+    Vector3 normal_mano = { 0.0f, 0.7f, (m->dir > 0) ? 0.7f : -0.7f };
+    Color tint_luz = CalcularTintLuzSol(WHITE, normal_mano, dir_hacia_sol);
+    DrawModel(temp, (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f, tint_luz);
+}
+
+static void DibujarSombraEnSuelo(Vector3 obj_pos, float radio_x, float radio_z, float y_suelo, Vector3 dir_sol) {
+    float dy = fmaxf(0.05f, obj_pos.y - y_suelo);
+    float offset_x = -dir_sol.x * dy * 0.65f;
+    float offset_z = -dir_sol.z * dy * 0.65f;
+
+    Vector3 centro = { obj_pos.x + offset_x, y_suelo + 0.02f, obj_pos.z + offset_z };
+    Color sombra_col = (Color){ 10, 12, 18, 130 };
+
+    rlDisableBackfaceCulling();
+    rlPushMatrix();
+    rlTranslatef(centro.x, centro.y, centro.z);
+    rlScalef(radio_x, 1.0f, radio_z);
+
+    const int segmentos = 20;
+    rlBegin(RL_TRIANGLES);
+    rlColor4ub(sombra_col.r, sombra_col.g, sombra_col.b, sombra_col.a);
+    for (int i = 0; i < segmentos; i++) {
+        float a0 = (2.0f * PI * i) / segmentos;
+        float a1 = (2.0f * PI * (i + 1)) / segmentos;
+        rlVertex3f(0.0f, 0.0f, 0.0f);
+        rlVertex3f(cosf(a0), 0.0f, sinf(a0));
+        rlVertex3f(cosf(a1), 0.0f, sinf(a1));
+    }
+    rlEnd();
+
+    rlPopMatrix();
+    rlEnableBackfaceCulling();
+}
+
+static void DibujarSolYDireccion(Vector3 pos_sol, Vector3 *out_dir_sol, Vector3 *out_dir_hacia_sol) {
+    Vector3 hacia_sol = Vector3Normalize(pos_sol);
+    Vector3 dir = Vector3Normalize(Vector3Negate(pos_sol));
+    if (out_dir_sol) *out_dir_sol = dir;
+    if (out_dir_hacia_sol) *out_dir_hacia_sol = hacia_sol;
+
+    DrawSphere(pos_sol, 1.2f, (Color){ 255, 235, 150, 255 });
+    DrawSphereWires(pos_sol, 1.38f, 12, 12, GOLD);
+}
+
+static BoundingBox ObtenerBoundingBoxMano(const ManoObstaculo *m) {
     return (BoundingBox){
-        .min = (Vector3){ c->pos.x - c->tam.x * 0.5f, c->pos.y - c->tam.y * 0.5f, c->pos.z - c->tam.z * 0.5f },
-        .max = (Vector3){ c->pos.x + c->tam.x * 0.5f, c->pos.y + c->tam.y * 0.5f, c->pos.z + c->tam.z * 0.5f }
+        .min = (Vector3){
+            m->pos.x - m->tam_colision.x * 0.5f,
+            m->pos.y - m->tam_colision.y * 0.5f,
+            m->pos.z - m->tam_colision.z * 0.5f
+        },
+        .max = (Vector3){
+            m->pos.x + m->tam_colision.x * 0.5f,
+            m->pos.y + m->tam_colision.y * 0.5f,
+            m->pos.z + m->tam_colision.z * 0.5f
+        }
     };
 }
 
@@ -185,40 +417,40 @@ static BoundingBox ObtenerBoundingBoxPollo(Vector3 pj_pos) {
     };
 }
 
-static bool ResolverColisionTangiblePollo(Vector3 *pj_pos, float *pj_vel_y, bool *en_suelo, float pj_base_y, const CajaObstaculo *c) {
-    if (!c || !c->activa) return false;
+static bool ResolverColisionTangiblePollo(Vector3 *pj_pos, float *pj_vel_y, bool *en_suelo, float pj_base_y, const ManoObstaculo *m) {
+    if (!m || !m->activa) return false;
 
     BoundingBox pj_box = ObtenerBoundingBoxPollo(*pj_pos);
-    BoundingBox c_box = ObtenerBoundingBoxCaja(c);
+    BoundingBox m_box = ObtenerBoundingBoxMano(m);
 
-    if (!CheckCollisionBoxes(pj_box, c_box)) {
+    if (!CheckCollisionBoxes(pj_box, m_box)) {
         return false;
     }
 
-    float overlap_x = fminf(pj_box.max.x, c_box.max.x) - fmaxf(pj_box.min.x, c_box.min.x);
-    float overlap_y = fminf(pj_box.max.y, c_box.max.y) - fmaxf(pj_box.min.y, c_box.min.y);
-    float overlap_z = fminf(pj_box.max.z, c_box.max.z) - fmaxf(pj_box.min.z, c_box.min.z);
+    float overlap_x = fminf(pj_box.max.x, m_box.max.x) - fmaxf(pj_box.min.x, m_box.min.x);
+    float overlap_y = fminf(pj_box.max.y, m_box.max.y) - fmaxf(pj_box.min.y, m_box.min.y);
+    float overlap_z = fminf(pj_box.max.z, m_box.max.z) - fmaxf(pj_box.min.z, m_box.min.z);
 
     if (overlap_y <= overlap_x && overlap_y <= overlap_z) {
-        if (pj_pos->y + 0.45f >= c->pos.y) {
-            pj_pos->y = c_box.max.y;
+        if (pj_pos->y + 0.45f >= m->pos.y) {
+            pj_pos->y = m_box.max.y;
             if (*pj_vel_y < 0.0f) *pj_vel_y = 0.0f;
             *en_suelo = true;
         } else {
-            pj_pos->y = c_box.min.y - 0.9f;
+            pj_pos->y = m_box.min.y - 0.9f;
             if (*pj_vel_y > 0.0f) *pj_vel_y = 0.0f;
         }
     } else if (overlap_z <= overlap_x && overlap_z <= overlap_y) {
-        if (pj_pos->z < c->pos.z) {
-            pj_pos->z = c_box.min.z - 0.35f;
+        if (pj_pos->z < m->pos.z) {
+            pj_pos->z = m_box.min.z - 0.35f;
         } else {
-            pj_pos->z = c_box.max.z + 0.35f;
+            pj_pos->z = m_box.max.z + 0.35f;
         }
     } else {
-        if (pj_pos->x < c->pos.x) {
-            pj_pos->x = c_box.min.x - 0.35f;
+        if (pj_pos->x < m->pos.x) {
+            pj_pos->x = m_box.min.x - 0.35f;
         } else {
-            pj_pos->x = c_box.max.x + 0.35f;
+            pj_pos->x = m_box.max.x + 0.35f;
         }
     }
 
@@ -245,7 +477,7 @@ static void DibujarBarraVidaPollo(float vida_actual, float vida_max) {
     DrawText(TextFormat("Vida Pollo: %.0f / %.0f", vida_actual, vida_max), x + 8, y + 3, 16, RAYWHITE);
 }
 
-static void DibujarBarraVidaJefe(float vida_actual, float vida_max) {
+static void DibujarBarraVidaJefe(float vida_actual, float vida_max, int ronda_actual) {
     float ratio = (vida_max > 0.0f) ? Clamp(vida_actual / vida_max, 0.0f, 1.0f) : 0.0f;
     int ancho = 360;
     int alto = 24;
@@ -255,7 +487,8 @@ static void DibujarBarraVidaJefe(float vida_actual, float vida_max) {
     DrawRectangle(x, y, ancho, alto, (Color){ 45, 25, 30, 255 });
     DrawRectangle(x + 2, y + 2, (int)((ancho - 4) * ratio), alto - 4, MAROON);
     DrawRectangleLines(x, y, ancho, alto, GOLD);
-    DrawText(TextFormat("Jefe: %.0f / %.0f", vida_actual, vida_max), x + 10, y + 4, 16, RAYWHITE);
+    DrawText(TextFormat("Ronda %d/%d - Jefe: %.0f / %.0f", ronda_actual, TOTAL_RONDAS, vida_actual, vida_max),
+             x + 10, y + 4, 16, RAYWHITE);
 }
 
 int main(void) {
@@ -279,12 +512,15 @@ int main(void) {
     GlbMapConfig cfg_personaje = { 0 };
     GlbMapScene mapa = { 0 };
     GlbMapScene personaje = { 0 };
+    GlbMapScene mano_glb = { 0 };
 
     bool cfg_mapa_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "MAPA", &cfg_mapa);
     bool mapa_ok = cfg_mapa_ok && LoadGlbMap(&mapa, cfg_mapa.filepath, cfg_mapa.position, cfg_mapa.scale);
 
     bool cfg_pers_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "PERSONAJE", &cfg_personaje);
     bool personaje_ok = cfg_pers_ok && LoadGlbMap(&personaje, cfg_personaje.filepath, cfg_personaje.position, cfg_personaje.scale);
+
+    bool mano_ok = LoadGlbMap(&mano_glb, "assets/mano.glb", (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f);
 
     AnimatedFaceModel modelo = { 0 };
     bool modelo_ok = LoadAnimatedFaceModel(&modelo, "assets/rostro.txt", "assets/chess.png");
@@ -321,27 +557,28 @@ int main(void) {
     float vida_pollo = vida_max;
     float invuln_pollo_timer = 0.0f;
 
-    float vida_jefe_max = 100.0f;
-    float vida_jefe = vida_jefe_max;
-
-    const float cadencia_disparo = 0.55f;
+    int ronda_actual = 1;
+    ConfigRonda cfg_r1 = ObtenerConfigRonda(1);
+    float vida_jefe_max = cfg_r1.vida_jefe;
+    float vida_jefe = cfg_r1.vida_jefe;
+    float cadencia_disparo = cfg_r1.cadencia_disparo;
     float cooldown_disparo = 0.0f;
 
-    CajaObstaculo cajas[MAX_CAJAS_OBSTACULO] = { 0 };
-    InicializarCajasObstaculo(cajas, pj_pos.x, pj_base_y, area_min_z, area_max_z);
+    ManoObstaculo manos[MAX_MANOS_OBSTACULO] = { 0 };
+    InicializarManosObstaculo(manos, pj_pos.x, pj_base_y, area_min_z, area_max_z, cfg_r1.mult_velocidad_manos);
 
     Huevo *huevos = NULL;
     int num_huevos = 0;
     int cap_huevos = 0;
 
     SeccionJuego seccion = SECCION_1_ANIMACION;
-    // Mitad de duracion (5.0 s en vez de 10.0 s) con animacion al doble de velocidad
     const float duracion_sec1 = 5.0f;
     const float velocidad_anim_sec1 = 2.0f;
-    const float duracion_ultimo_tramo_sk = 0.5f; // Ultimo tramo equivalente al ultimo segundo al doble de velocidad
+    const float duracion_ultimo_tramo_sk = 0.5f;
     float tiempo_sec1 = 0.0f;
-    float tiempo_sec2 = 60.0f;
-    float cartel_round1_timer = 0.0f;
+    float tiempo_sec2 = cfg_r1.duracion_segundos;
+    float cartel_ronda_timer = 0.0f;
+    float ciclo_sol = 0.0f;
 
     Vector3 mod_actual_pos = mod_ini_pos;
     float mod_actual_scale = mod_ini_scale;
@@ -351,17 +588,14 @@ int main(void) {
     while (!WindowShouldClose()) {
         float dt = GetFrameTime();
 
-        if (cartel_round1_timer > 0.0f) {
-            cartel_round1_timer -= dt;
-            if (cartel_round1_timer < 0.0f) cartel_round1_timer = 0.0f;
+        if (seccion == SECCION_2_JUEGO && IsKeyPressed(KEY_P)) {
+            seccion = SECCION_PAUSA;
+        } else if (seccion == SECCION_PAUSA && IsKeyPressed(KEY_P)) {
+            seccion = SECCION_2_JUEGO;
         }
-        if (invuln_pollo_timer > 0.0f) {
-            invuln_pollo_timer -= dt;
-            if (invuln_pollo_timer < 0.0f) invuln_pollo_timer = 0.0f;
-        }
-        if (cooldown_disparo > 0.0f) {
-            cooldown_disparo -= dt;
-            if (cooldown_disparo < 0.0f) cooldown_disparo = 0.0f;
+
+        if (seccion != SECCION_PAUSA) {
+            ciclo_sol += dt * 0.25f;
         }
 
         if (seccion == SECCION_1_ANIMACION) {
@@ -394,20 +628,35 @@ int main(void) {
                     pesos[0] = 1.0f;
                     ApplyShapeWeights(&modelo, pesos);
                 }
-                tiempo_sec2 = 60.0f;
+
+                ronda_actual = 1;
                 vida_pollo = vida_max;
-                vida_jefe = vida_jefe_max;
                 invuln_pollo_timer = 0.0f;
-                cooldown_disparo = 0.0f;
-                InicializarCajasObstaculo(cajas, pj_pos.x, pj_base_y, area_min_z, area_max_z);
-                cartel_round1_timer = 2.0f;
+                PrepararRonda(
+                    ronda_actual, manos, pj_pos.x, pj_base_y, area_min_z, area_max_z,
+                    &tiempo_sec2, &vida_jefe, &vida_jefe_max, &cadencia_disparo,
+                    &cooldown_disparo, &cartel_ronda_timer, huevos, num_huevos
+                );
                 seccion = SECCION_2_JUEGO;
             }
         } else if (seccion == SECCION_2_JUEGO) {
+            if (cartel_ronda_timer > 0.0f) {
+                cartel_ronda_timer -= dt;
+                if (cartel_ronda_timer < 0.0f) cartel_ronda_timer = 0.0f;
+            }
+            if (invuln_pollo_timer > 0.0f) {
+                invuln_pollo_timer -= dt;
+                if (invuln_pollo_timer < 0.0f) invuln_pollo_timer = 0.0f;
+            }
+            if (cooldown_disparo > 0.0f) {
+                cooldown_disparo -= dt;
+                if (cooldown_disparo < 0.0f) cooldown_disparo = 0.0f;
+            }
+
             tiempo_sec2 -= dt;
             if (tiempo_sec2 <= 0.0f) {
                 tiempo_sec2 = 0.0f;
-                seccion = SECCION_3_FIN;
+                seccion = SECCION_DERROTA;
             }
 
             float vel_z = 5.0f;
@@ -443,26 +692,33 @@ int main(void) {
             pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);
             pj_pos.z = Clamp(pj_pos.z, area_min_z, area_max_z);
 
-            for (int c = 0; c < MAX_CAJAS_OBSTACULO; c++) {
-                if (!cajas[c].activa) continue;
-                cajas[c].pos.x = pj_pos.x;
-                cajas[c].pos.z += cajas[c].dir * cajas[c].velocidad * dt;
+            for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                if (!manos[m].activa) continue;
+                manos[m].pos.x = pj_pos.x;
+                manos[m].pos.z += manos[m].dir * manos[m].velocidad * dt;
 
-                if (cajas[c].pos.z >= cajas[c].max_eje) {
-                    cajas[c].pos.z = cajas[c].max_eje;
-                    cajas[c].dir = -1;
-                } else if (cajas[c].pos.z <= cajas[c].min_eje) {
-                    cajas[c].pos.z = cajas[c].min_eje;
-                    cajas[c].dir = 1;
+                if (manos[m].pos.z >= manos[m].max_eje) {
+                    manos[m].pos.z = manos[m].max_eje;
+                    manos[m].dir = -1;
+                } else if (manos[m].pos.z <= manos[m].min_eje) {
+                    manos[m].pos.z = manos[m].min_eje;
+                    manos[m].dir = 1;
                 }
 
-                if (ResolverColisionTangiblePollo(&pj_pos, &pj_vel_y, &en_suelo, pj_base_y, &cajas[c])) {
+                // Rotar suavemente sobre el eje Z segun la direccion en la que avanza o regresa
+                float rot_objetivo = (manos[m].dir > 0) ? 180.0f : 0.0f;
+                float diff = rot_objetivo - manos[m].rot_z;
+                while (diff > 180.0f) diff -= 360.0f;
+                while (diff < -180.0f) diff += 360.0f;
+                manos[m].rot_z += diff * fminf(1.0f, dt * 12.0f);
+
+                if (ResolverColisionTangiblePollo(&pj_pos, &pj_vel_y, &en_suelo, pj_base_y, &manos[m])) {
                     if (invuln_pollo_timer <= 0.0f) {
                         vida_pollo -= 34.0f;
                         invuln_pollo_timer = 0.8f;
                         if (vida_pollo <= 0.0f) {
                             vida_pollo = 0.0f;
-                            seccion = SECCION_3_FIN;
+                            seccion = SECCION_DERROTA;
                         }
                     }
                 }
@@ -479,9 +735,9 @@ int main(void) {
                     huevos[i].pos = Vector3Add(huevos[i].pos, Vector3Scale(huevos[i].vel, dt));
 
                     bool golpeo = false;
-                    for (int c = 0; c < MAX_CAJAS_OBSTACULO; c++) {
-                        if (!cajas[c].activa) continue;
-                        BoundingBox box = ObtenerBoundingBoxCaja(&cajas[c]);
+                    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                        if (!manos[m].activa) continue;
+                        BoundingBox box = ObtenerBoundingBoxMano(&manos[m]);
                         if (CheckCollisionBoxSphere(box, huevos[i].pos, radio_huevo)) {
                             vida_jefe -= 10.0f;
                             if (vida_jefe < 0.0f) vida_jefe = 0.0f;
@@ -496,62 +752,135 @@ int main(void) {
                 }
             }
 
-            if (vida_jefe <= 0.0f) {
-                seccion = SECCION_3_FIN;
+            if (seccion == SECCION_2_JUEGO && vida_jefe <= 0.0f) {
+                if (ronda_actual < TOTAL_RONDAS) {
+                    ronda_actual++;
+                    PrepararRonda(
+                        ronda_actual, manos, pj_pos.x, pj_base_y, area_min_z, area_max_z,
+                        &tiempo_sec2, &vida_jefe, &vida_jefe_max, &cadencia_disparo,
+                        &cooldown_disparo, &cartel_ronda_timer, huevos, num_huevos
+                    );
+                } else {
+                    seccion = SECCION_VICTORIA;
+                }
             }
-        } else if (seccion == SECCION_3_FIN) {
+        } else if (seccion == SECCION_VICTORIA || seccion == SECCION_DERROTA) {
             if (IsKeyPressed(KEY_R)) {
-                tiempo_sec1 = 0.0f;
-                tiempo_sec2 = 60.0f;
-                cartel_round1_timer = 0.0f;
-                vida_pollo = vida_max;
-                vida_jefe = vida_jefe_max;
-                invuln_pollo_timer = 0.0f;
-                cooldown_disparo = 0.0f;
-                pj_pos = personaje_ok ? personaje.position : (Vector3){ 0.0f, 0.0f, 0.0f };
-                pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);
-                pj_pos.z = Clamp(pj_pos.z, area_min_z, area_max_z);
-                pj_vel_y = 0.0f;
-                en_suelo = true;
-                pj_rot_y = 0.0f;
-                InicializarCajasObstaculo(cajas, pj_pos.x, pj_base_y, area_min_z, area_max_z);
-                for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
-                for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-                seccion = SECCION_1_ANIMACION;
+                ReiniciarPartidaCompleta(
+                    personaje_ok, &personaje,
+                    area_min_x, area_max_x, area_min_z, area_max_z,
+                    pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                    vida_max, &vida_pollo, &invuln_pollo_timer,
+                    &ronda_actual, &vida_jefe, &vida_jefe_max,
+                    &cadencia_disparo, &cooldown_disparo,
+                    &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                    manos, huevos, num_huevos, pesos, &seccion
+                );
             }
         }
 
+        Vector3 pos_sol = {
+            cosf(ciclo_sol) * 14.0f,
+            12.0f + sinf(ciclo_sol) * 2.5f,
+            sinf(ciclo_sol) * 10.0f
+        };
+        Vector3 dir_sol = { 0.0f, -1.0f, 0.0f };
+        Vector3 dir_hacia_sol = { 0.0f, 1.0f, 0.0f };
+
         BeginDrawing();
-            ClearBackground((Color){ 25, 30, 40, 255 });
+            ClearBackground((Color){ 75, 110, 145, 255 });
 
-            if (seccion == SECCION_3_FIN) {
-                const char *titulo = "Fin de juego";
-                int ancho = MeasureText(titulo, 48);
-                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 40, 48, RAYWHITE);
+            if (seccion == SECCION_VICTORIA) {
+                ClearBackground((Color){ 20, 45, 35, 255 });
+                const char *titulo = "VICTORIA";
+                int ancho = MeasureText(titulo, 54);
+                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 75, 54, GOLD);
 
-                const char *sub = "Presiona R para reiniciar";
-                int ancho_sub = MeasureText(sub, 20);
-                DrawText(sub, (GetScreenWidth() - ancho_sub) / 2, GetScreenHeight() / 2 + 25, 20, YELLOW);
+                const char *sub1 = "Completaste las 3 rondas con exito";
+                int w_s1 = MeasureText(sub1, 22);
+                DrawText(sub1, (GetScreenWidth() - w_s1) / 2, GetScreenHeight() / 2 - 10, 22, RAYWHITE);
+
+                Rectangle btn_reiniciar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 40, 220, 46 };
+                if (DibujarBotonUI(btn_reiniciar, "Reiniciar (R)", (Color){ 40, 120, 70, 255 }, (Color){ 55, 155, 90, 255 }, RAYWHITE)) {
+                    ReiniciarPartidaCompleta(
+                        personaje_ok, &personaje,
+                        area_min_x, area_max_x, area_min_z, area_max_z,
+                        pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                        vida_max, &vida_pollo, &invuln_pollo_timer,
+                        &ronda_actual, &vida_jefe, &vida_jefe_max,
+                        &cadencia_disparo, &cooldown_disparo,
+                        &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                        manos, huevos, num_huevos, pesos, &seccion
+                    );
+                }
+            } else if (seccion == SECCION_DERROTA) {
+                ClearBackground((Color){ 55, 20, 25, 255 });
+                const char *titulo = "DERROTA";
+                int ancho = MeasureText(titulo, 54);
+                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 75, 54, RED);
+
+                const char *sub1 = TextFormat("Caiste en la Ronda %d de %d", ronda_actual, TOTAL_RONDAS);
+                int w_s1 = MeasureText(sub1, 22);
+                DrawText(sub1, (GetScreenWidth() - w_s1) / 2, GetScreenHeight() / 2 - 10, 22, RAYWHITE);
+
+                Rectangle btn_reiniciar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 40, 220, 46 };
+                if (DibujarBotonUI(btn_reiniciar, "Reintentar (R)", (Color){ 140, 40, 45, 255 }, (Color){ 175, 55, 60, 255 }, RAYWHITE)) {
+                    ReiniciarPartidaCompleta(
+                        personaje_ok, &personaje,
+                        area_min_x, area_max_x, area_min_z, area_max_z,
+                        pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                        vida_max, &vida_pollo, &invuln_pollo_timer,
+                        &ronda_actual, &vida_jefe, &vida_jefe_max,
+                        &cadencia_disparo, &cooldown_disparo,
+                        &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                        manos, huevos, num_huevos, pesos, &seccion
+                    );
+                }
             } else {
                 BeginMode3D(camera);
+                    DibujarSolYDireccion(pos_sol, &dir_sol, &dir_hacia_sol);
                     DrawGrid(20, 1.0f);
 
                     if (mapa_ok) {
-                        DrawGlbMap(&mapa, WHITE);
+                        DrawGlbMap(&mapa, CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 1.0f, 0.0f }, dir_hacia_sol));
                     }
 
                     if (personaje_ok) {
-                        Color tint_pj = (invuln_pollo_timer > 0.0f) ? RED : WHITE;
+                        DibujarSombraEnSuelo(pj_pos, 0.55f, 0.55f, pj_base_y, dir_sol);
+                    }
+
+                    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                        if (manos[m].activa) {
+                            DibujarSombraEnSuelo(manos[m].pos, 0.65f, 0.65f, pj_base_y, dir_sol);
+                        }
+                    }
+
+                    for (int i = 0; i < num_huevos; i++) {
+                        if (huevos[i].activo) {
+                            DibujarSombraEnSuelo(huevos[i].pos, 0.18f, 0.18f, pj_base_y, dir_sol);
+                        }
+                    }
+
+                    if (modelo_ok) {
+                        DibujarSombraEnSuelo(mod_actual_pos, 0.75f * mod_actual_scale, 0.75f * mod_actual_scale, pj_base_y, dir_sol);
+                    }
+
+                    if (personaje_ok) {
+                        Color base_pj = (invuln_pollo_timer > 0.0f) ? RED : WHITE;
+                        Color tint_pj = CalcularTintLuzSol(base_pj, (Vector3){ 0.0f, 0.8f, 0.4f }, dir_hacia_sol);
                         personaje.model.transform = MatrixRotateY(DEG2RAD * pj_rot_y);
                         DrawModel(personaje.model, pj_pos, personaje.scale, tint_pj);
                         personaje.model.transform = MatrixIdentity();
                     }
 
-                    for (int c = 0; c < MAX_CAJAS_OBSTACULO; c++) {
-                        if (cajas[c].activa) {
-                            Color col_caja = cajas[c].es_caja_arriba ? SKYBLUE : ORANGE;
-                            DrawCubeV(cajas[c].pos, cajas[c].tam, col_caja);
-                            DrawCubeWiresV(cajas[c].pos, cajas[c].tam, RAYWHITE);
+                    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                        if (manos[m].activa) {
+                            if (mano_ok) {
+                                DibujarManoObstaculo(&mano_glb, &manos[m], dir_hacia_sol);
+                            } else {
+                                Color col_m = manos[m].es_mano_arriba ? SKYBLUE : ORANGE;
+                                DrawCubeV(manos[m].pos, manos[m].tam_colision, col_m);
+                            }
                         }
                     }
 
@@ -562,11 +891,12 @@ int main(void) {
                     }
 
                     if (modelo_ok) {
+                        Color tint_mod = CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 0.5f, 0.8f }, dir_hacia_sol);
                         modelo.model.transform = MatrixMultiply(
                             MatrixRotateX(DEG2RAD * mod_actual_rx),
                             MatrixRotateY(DEG2RAD * mod_actual_ry)
                         );
-                        DrawAnimatedFaceModel(&modelo, mod_actual_pos, mod_actual_scale, WHITE);
+                        DrawAnimatedFaceModel(&modelo, mod_actual_pos, mod_actual_scale, tint_mod);
                         modelo.model.transform = MatrixIdentity();
                     }
                 EndMode3D();
@@ -574,22 +904,54 @@ int main(void) {
                 if (seccion == SECCION_1_ANIMACION) {
                     DrawText(TextFormat("SECCION 1 (2x): %.1f / %.1f s", tiempo_sec1, duracion_sec1),
                              15, 15, 20, SKYBLUE);
-                    DrawText("ENTER para saltar a ROUND 1", 15, 42, 16, YELLOW);
-                } else if (seccion == SECCION_2_JUEGO) {
-                    DibujarBarraVidaJefe(vida_jefe, vida_jefe_max);
-                    DrawText(TextFormat("SECCION 2 | Tiempo restante: %.1f s", tiempo_sec2),
+                    DrawText("ENTER para saltar a RONDA 1", 15, 42, 16, YELLOW);
+                } else if (seccion == SECCION_2_JUEGO || seccion == SECCION_PAUSA) {
+                    DibujarBarraVidaJefe(vida_jefe, vida_jefe_max, ronda_actual);
+                    DrawText(TextFormat("RONDA %d/%d | Tiempo: %.1f s", ronda_actual, TOTAL_RONDAS, tiempo_sec2),
                              15, 15, 22, GREEN);
-                    DrawText("D: Adelante | A: Atras | ESPACIO: Saltar | S: Disparar huevo",
+                    DrawText("D: Adelante | A: Atras | ESPACIO: Saltar | S: Disparar | P: Pausa",
                              15, 44, 16, YELLOW);
                     DibujarBarraVidaPollo(vida_pollo, vida_max);
 
-                    if (cartel_round1_timer > 0.0f) {
-                        const char *round_txt = "ROUND 1";
+                    Rectangle btn_pausa = { GetScreenWidth() - 125, 15, 110, 34 };
+                    const char *txt_btn = (seccion == SECCION_PAUSA) ? "Reanudar" : "Pausa (P)";
+                    if (DibujarBotonUI(btn_pausa, txt_btn, (Color){ 45, 60, 85, 255 }, (Color){ 70, 95, 130, 255 }, RAYWHITE)) {
+                        seccion = (seccion == SECCION_PAUSA) ? SECCION_2_JUEGO : SECCION_PAUSA;
+                    }
+
+                    if (seccion == SECCION_2_JUEGO && cartel_ronda_timer > 0.0f) {
+                        const char *round_txt = TextFormat("RONDA %d", ronda_actual);
                         int w_txt = MeasureText(round_txt, 56);
                         int x_txt = (GetScreenWidth() - w_txt) / 2;
                         int y_txt = GetScreenHeight() / 2 - 40;
                         DrawRectangle(x_txt - 24, y_txt - 12, w_txt + 48, 80, Fade(BLACK, 0.65f));
                         DrawText(round_txt, x_txt, y_txt, 56, GOLD);
+                    }
+
+                    if (seccion == SECCION_PAUSA) {
+                        DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.55f));
+                        const char *p_titulo = "JUEGO EN PAUSA";
+                        int w_p = MeasureText(p_titulo, 46);
+                        DrawText(p_titulo, (GetScreenWidth() - w_p) / 2, GetScreenHeight() / 2 - 80, 46, RAYWHITE);
+
+                        Rectangle btn_reanudar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 - 10, 220, 44 };
+                        if (DibujarBotonUI(btn_reanudar, "Reanudar (P)", (Color){ 40, 110, 75, 255 }, (Color){ 55, 145, 95, 255 }, RAYWHITE)) {
+                            seccion = SECCION_2_JUEGO;
+                        }
+
+                        Rectangle btn_reiniciar_p = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 46, 220, 44 };
+                        if (DibujarBotonUI(btn_reiniciar_p, "Reiniciar (R)", (Color){ 130, 65, 40, 255 }, (Color){ 165, 85, 50, 255 }, RAYWHITE)) {
+                            ReiniciarPartidaCompleta(
+                                personaje_ok, &personaje,
+                                area_min_x, area_max_x, area_min_z, area_max_z,
+                                pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                                vida_max, &vida_pollo, &invuln_pollo_timer,
+                                &ronda_actual, &vida_jefe, &vida_jefe_max,
+                                &cadencia_disparo, &cooldown_disparo,
+                                &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                                manos, huevos, num_huevos, pesos, &seccion
+                            );
+                        }
                     }
                 }
             }
@@ -597,6 +959,7 @@ int main(void) {
     }
 
     free(huevos);
+    if (mano_ok) UnloadGlbMap(&mano_glb);
     if (modelo_ok) UnloadAnimatedFaceModel(&modelo);
     if (personaje_ok) UnloadGlbMap(&personaje);
     if (mapa_ok) UnloadGlbMap(&mapa);
