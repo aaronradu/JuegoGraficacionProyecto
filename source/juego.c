@@ -6,7 +6,7 @@
 #include "raymath.h"
 #include "ConstruirModelo.h"
 #include "MapaGLB.h"
-
+//hola
 #define MAX_CAJAS_OBSTACULO 2
 
 typedef enum {
