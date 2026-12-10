@@ -12,7 +12,8 @@
 #define TOTAL_RONDAS 3
 
 typedef enum {
-    SECCION_1_ANIMACION = 0,
+    SECCION_MENU = 0,
+    SECCION_1_ANIMACION,
     SECCION_2_JUEGO,
     SECCION_PAUSA,
     SECCION_VICTORIA,
@@ -78,6 +79,12 @@ static ConfigRonda ObtenerConfigRonda(int ronda) {
             .duracion_segundos = 60.0f
         };
     }
+}
+
+static void CamaraPorDefecto(Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
+    *out_pos = (Vector3){ 0.0f, 4.0f, 10.0f };
+    *out_target = (Vector3){ 0.0f, 1.0f, 0.0f };
+    *out_fov = 45.0f;
 }
 
 static bool CargarCamaraGuardada(const char *path, Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
@@ -262,7 +269,7 @@ static void PrepararRonda(
     }
 }
 
-static void ReiniciarPartidaCompleta(
+static void ReiniciarEstadoPartida(
     bool personaje_ok,
     GlbMapScene *personaje,
     float area_min_x, float area_max_x, float area_min_z, float area_max_z,
@@ -275,7 +282,10 @@ static void ReiniciarPartidaCompleta(
     ManoObstaculo manos[MAX_MANOS_OBSTACULO],
     Huevo *huevos, int num_huevos,
     float pesos[16],
-    SeccionJuego *seccion
+    Vector3 mod_ini_pos, float mod_ini_scale, float mod_ini_rx, float mod_ini_ry,
+    Vector3 *mod_actual_pos, float *mod_actual_scale, float *mod_actual_rx, float *mod_actual_ry,
+    SeccionJuego *seccion,
+    SeccionJuego seccion_destino
 ) {
     *tiempo_sec1 = 0.0f;
     *ronda_actual = 1;
@@ -297,10 +307,15 @@ static void ReiniciarPartidaCompleta(
     *en_suelo = true;
     *pj_rot_y = 0.0f;
 
+    *mod_actual_pos = mod_ini_pos;
+    *mod_actual_scale = mod_ini_scale;
+    *mod_actual_rx = mod_ini_rx;
+    *mod_actual_ry = mod_ini_ry;
+
     InicializarManosObstaculo(manos, pj_pos->x, pj_base_y, area_min_z, area_max_z, cfg_reset.mult_velocidad_manos);
     for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
     for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-    *seccion = SECCION_1_ANIMACION;
+    *seccion = seccion_destino;
 }
 
 static bool DibujarBotonUI(Rectangle rect, const char *texto, Color base_col, Color hover_col, Color texto_col) {
@@ -495,16 +510,21 @@ int main(void) {
     InitWindow(960, 640, "Juego - Raylib");
     SetTargetFPS(60);
 
-    Vector3 cam_pos = { 0.0f, 4.0f, 10.0f };
-    Vector3 cam_target = { 0.0f, 1.0f, 0.0f };
-    float fov = 45.0f;
+    Vector3 cam_default_pos = { 0.0f, 4.0f, 10.0f };
+    Vector3 cam_default_target = { 0.0f, 1.0f, 0.0f };
+    float fov_default = 45.0f;
+    CamaraPorDefecto(&cam_default_pos, &cam_default_target, &fov_default);
+
+    Vector3 cam_pos = cam_default_pos;
+    Vector3 cam_target = cam_default_target;
+    float fov = fov_default;
     CargarCamaraGuardada("assets/camara_inicial.txt", &cam_pos, &cam_target, &fov);
 
     Camera3D camera = {
-        .position   = cam_pos,
-        .target     = cam_target,
+        .position   = cam_default_pos,
+        .target     = cam_default_target,
         .up         = (Vector3){ 0.0f, 1.0f, 0.0f },
-        .fovy       = fov,
+        .fovy       = fov_default,
         .projection = CAMERA_PERSPECTIVE
     };
 
@@ -571,7 +591,8 @@ int main(void) {
     int num_huevos = 0;
     int cap_huevos = 0;
 
-    SeccionJuego seccion = SECCION_1_ANIMACION;
+    SeccionJuego seccion = SECCION_MENU;
+    bool salir_solicitado = false;
     const float duracion_sec1 = 5.0f;
     const float velocidad_anim_sec1 = 2.0f;
     const float duracion_ultimo_tramo_sk = 0.5f;
@@ -579,14 +600,36 @@ int main(void) {
     float tiempo_sec2 = cfg_r1.duracion_segundos;
     float cartel_ronda_timer = 0.0f;
     float ciclo_sol = 0.0f;
+    float angulo_cam_menu = 0.0f;
 
     Vector3 mod_actual_pos = mod_ini_pos;
     float mod_actual_scale = mod_ini_scale;
     float mod_actual_rx = mod_ini_rx;
     float mod_actual_ry = mod_ini_ry;
 
-    while (!WindowShouldClose()) {
+    while (!WindowShouldClose() && !salir_solicitado) {
         float dt = GetFrameTime();
+
+        if (seccion == SECCION_MENU) {
+            CamaraPorDefecto(&cam_default_pos, &cam_default_target, &fov_default);
+            angulo_cam_menu += dt * 0.45f;
+
+            Vector3 rel = Vector3Subtract(cam_default_pos, cam_default_target);
+            float radio_xz = sqrtf(rel.x * rel.x + rel.z * rel.z);
+            if (radio_xz < 0.01f) radio_xz = 10.0f;
+
+            camera.target = cam_default_target;
+            camera.position = (Vector3){
+                cam_default_target.x + sinf(angulo_cam_menu) * radio_xz,
+                cam_default_pos.y,
+                cam_default_target.z + cosf(angulo_cam_menu) * radio_xz
+            };
+            camera.fovy = fov_default;
+        } else {
+            camera.position = cam_pos;
+            camera.target = cam_target;
+            camera.fovy = fov;
+        }
 
         if (seccion == SECCION_2_JUEGO && IsKeyPressed(KEY_P)) {
             seccion = SECCION_PAUSA;
@@ -598,7 +641,12 @@ int main(void) {
             ciclo_sol += dt * 0.25f;
         }
 
-        if (seccion == SECCION_1_ANIMACION) {
+        if (seccion == SECCION_MENU) {
+            if (IsKeyPressed(KEY_ENTER)) {
+                tiempo_sec1 = 0.0f;
+                seccion = SECCION_1_ANIMACION;
+            }
+        } else if (seccion == SECCION_1_ANIMACION) {
             tiempo_sec1 += dt * velocidad_anim_sec1;
             float t_general = Clamp(tiempo_sec1 / duracion_sec1, 0.0f, 1.0f);
 
@@ -764,9 +812,9 @@ int main(void) {
                     seccion = SECCION_VICTORIA;
                 }
             }
-        } else if (seccion == SECCION_VICTORIA || seccion == SECCION_DERROTA) {
-            if (IsKeyPressed(KEY_R)) {
-                ReiniciarPartidaCompleta(
+        } else if (seccion == SECCION_PAUSA || seccion == SECCION_VICTORIA || seccion == SECCION_DERROTA) {
+            if (seccion != SECCION_PAUSA && IsKeyPressed(KEY_R)) {
+                ReiniciarEstadoPartida(
                     personaje_ok, &personaje,
                     area_min_x, area_max_x, area_min_z, area_max_z,
                     pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
@@ -774,7 +822,25 @@ int main(void) {
                     &ronda_actual, &vida_jefe, &vida_jefe_max,
                     &cadencia_disparo, &cooldown_disparo,
                     &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
-                    manos, huevos, num_huevos, pesos, &seccion
+                    manos, huevos, num_huevos, pesos,
+                    mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                    &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                    &seccion, SECCION_1_ANIMACION
+                );
+            }
+            if (IsKeyPressed(KEY_M)) {
+                ReiniciarEstadoPartida(
+                    personaje_ok, &personaje,
+                    area_min_x, area_max_x, area_min_z, area_max_z,
+                    pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                    vida_max, &vida_pollo, &invuln_pollo_timer,
+                    &ronda_actual, &vida_jefe, &vida_jefe_max,
+                    &cadencia_disparo, &cooldown_disparo,
+                    &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                    manos, huevos, num_huevos, pesos,
+                    mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                    &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                    &seccion, SECCION_MENU
                 );
             }
         }
@@ -792,17 +858,20 @@ int main(void) {
 
             if (seccion == SECCION_VICTORIA) {
                 ClearBackground((Color){ 20, 45, 35, 255 });
+                int cx = GetScreenWidth() / 2;
+                int cy = GetScreenHeight() / 2;
+
                 const char *titulo = "VICTORIA";
                 int ancho = MeasureText(titulo, 54);
-                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 75, 54, GOLD);
+                DrawText(titulo, cx - ancho / 2, cy - 125, 54, GOLD);
 
                 const char *sub1 = "Completaste las 3 rondas con exito";
                 int w_s1 = MeasureText(sub1, 22);
-                DrawText(sub1, (GetScreenWidth() - w_s1) / 2, GetScreenHeight() / 2 - 10, 22, RAYWHITE);
+                DrawText(sub1, cx - w_s1 / 2, cy - 60, 22, RAYWHITE);
 
-                Rectangle btn_reiniciar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 40, 220, 46 };
+                Rectangle btn_reiniciar = { cx - 125.0f, cy - 10.0f, 250.0f, 44.0f };
                 if (DibujarBotonUI(btn_reiniciar, "Reiniciar (R)", (Color){ 40, 120, 70, 255 }, (Color){ 55, 155, 90, 255 }, RAYWHITE)) {
-                    ReiniciarPartidaCompleta(
+                    ReiniciarEstadoPartida(
                         personaje_ok, &personaje,
                         area_min_x, area_max_x, area_min_z, area_max_z,
                         pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
@@ -810,22 +879,50 @@ int main(void) {
                         &ronda_actual, &vida_jefe, &vida_jefe_max,
                         &cadencia_disparo, &cooldown_disparo,
                         &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
-                        manos, huevos, num_huevos, pesos, &seccion
+                        manos, huevos, num_huevos, pesos,
+                        mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                        &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                        &seccion, SECCION_1_ANIMACION
                     );
+                }
+
+                Rectangle btn_menu = { cx - 125.0f, cy + 44.0f, 250.0f, 44.0f };
+                if (DibujarBotonUI(btn_menu, "Regresar al menu (M)", (Color){ 45, 75, 115, 255 }, (Color){ 65, 105, 155, 255 }, RAYWHITE)) {
+                    ReiniciarEstadoPartida(
+                        personaje_ok, &personaje,
+                        area_min_x, area_max_x, area_min_z, area_max_z,
+                        pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                        vida_max, &vida_pollo, &invuln_pollo_timer,
+                        &ronda_actual, &vida_jefe, &vida_jefe_max,
+                        &cadencia_disparo, &cooldown_disparo,
+                        &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                        manos, huevos, num_huevos, pesos,
+                        mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                        &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                        &seccion, SECCION_MENU
+                    );
+                }
+
+                Rectangle btn_salir = { cx - 125.0f, cy + 98.0f, 250.0f, 44.0f };
+                if (DibujarBotonUI(btn_salir, "Salir", (Color){ 130, 40, 45, 255 }, (Color){ 165, 55, 60, 255 }, RAYWHITE)) {
+                    salir_solicitado = true;
                 }
             } else if (seccion == SECCION_DERROTA) {
                 ClearBackground((Color){ 55, 20, 25, 255 });
+                int cx = GetScreenWidth() / 2;
+                int cy = GetScreenHeight() / 2;
+
                 const char *titulo = "DERROTA";
                 int ancho = MeasureText(titulo, 54);
-                DrawText(titulo, (GetScreenWidth() - ancho) / 2, GetScreenHeight() / 2 - 75, 54, RED);
+                DrawText(titulo, cx - ancho / 2, cy - 125, 54, RED);
 
                 const char *sub1 = TextFormat("Caiste en la Ronda %d de %d", ronda_actual, TOTAL_RONDAS);
                 int w_s1 = MeasureText(sub1, 22);
-                DrawText(sub1, (GetScreenWidth() - w_s1) / 2, GetScreenHeight() / 2 - 10, 22, RAYWHITE);
+                DrawText(sub1, cx - w_s1 / 2, cy - 60, 22, RAYWHITE);
 
-                Rectangle btn_reiniciar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 40, 220, 46 };
+                Rectangle btn_reiniciar = { cx - 125.0f, cy - 10.0f, 250.0f, 44.0f };
                 if (DibujarBotonUI(btn_reiniciar, "Reintentar (R)", (Color){ 140, 40, 45, 255 }, (Color){ 175, 55, 60, 255 }, RAYWHITE)) {
-                    ReiniciarPartidaCompleta(
+                    ReiniciarEstadoPartida(
                         personaje_ok, &personaje,
                         area_min_x, area_max_x, area_min_z, area_max_z,
                         pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
@@ -833,8 +930,33 @@ int main(void) {
                         &ronda_actual, &vida_jefe, &vida_jefe_max,
                         &cadencia_disparo, &cooldown_disparo,
                         &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
-                        manos, huevos, num_huevos, pesos, &seccion
+                        manos, huevos, num_huevos, pesos,
+                        mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                        &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                        &seccion, SECCION_1_ANIMACION
                     );
+                }
+
+                Rectangle btn_menu = { cx - 125.0f, cy + 44.0f, 250.0f, 44.0f };
+                if (DibujarBotonUI(btn_menu, "Regresar al menu (M)", (Color){ 45, 75, 115, 255 }, (Color){ 65, 105, 155, 255 }, RAYWHITE)) {
+                    ReiniciarEstadoPartida(
+                        personaje_ok, &personaje,
+                        area_min_x, area_max_x, area_min_z, area_max_z,
+                        pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
+                        vida_max, &vida_pollo, &invuln_pollo_timer,
+                        &ronda_actual, &vida_jefe, &vida_jefe_max,
+                        &cadencia_disparo, &cooldown_disparo,
+                        &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
+                        manos, huevos, num_huevos, pesos,
+                        mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                        &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                        &seccion, SECCION_MENU
+                    );
+                }
+
+                Rectangle btn_salir = { cx - 125.0f, cy + 98.0f, 250.0f, 44.0f };
+                if (DibujarBotonUI(btn_salir, "Salir", (Color){ 95, 35, 45, 255 }, (Color){ 130, 48, 60, 255 }, RAYWHITE)) {
+                    salir_solicitado = true;
                 }
             } else {
                 BeginMode3D(camera);
@@ -845,63 +967,84 @@ int main(void) {
                         DrawGlbMap(&mapa, CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 1.0f, 0.0f }, dir_hacia_sol));
                     }
 
-                    if (personaje_ok) {
-                        DibujarSombraEnSuelo(pj_pos, 0.55f, 0.55f, pj_base_y, dir_sol);
-                    }
-
-                    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
-                        if (manos[m].activa) {
-                            DibujarSombraEnSuelo(manos[m].pos, 0.65f, 0.65f, pj_base_y, dir_sol);
+                    if (seccion != SECCION_MENU) {
+                        if (personaje_ok) {
+                            DibujarSombraEnSuelo(pj_pos, 0.55f, 0.55f, pj_base_y, dir_sol);
                         }
-                    }
 
-                    for (int i = 0; i < num_huevos; i++) {
-                        if (huevos[i].activo) {
-                            DibujarSombraEnSuelo(huevos[i].pos, 0.18f, 0.18f, pj_base_y, dir_sol);
-                        }
-                    }
-
-                    if (modelo_ok) {
-                        DibujarSombraEnSuelo(mod_actual_pos, 0.75f * mod_actual_scale, 0.75f * mod_actual_scale, pj_base_y, dir_sol);
-                    }
-
-                    if (personaje_ok) {
-                        Color base_pj = (invuln_pollo_timer > 0.0f) ? RED : WHITE;
-                        Color tint_pj = CalcularTintLuzSol(base_pj, (Vector3){ 0.0f, 0.8f, 0.4f }, dir_hacia_sol);
-                        personaje.model.transform = MatrixRotateY(DEG2RAD * pj_rot_y);
-                        DrawModel(personaje.model, pj_pos, personaje.scale, tint_pj);
-                        personaje.model.transform = MatrixIdentity();
-                    }
-
-                    for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
-                        if (manos[m].activa) {
-                            if (mano_ok) {
-                                DibujarManoObstaculo(&mano_glb, &manos[m], dir_hacia_sol);
-                            } else {
-                                Color col_m = manos[m].es_mano_arriba ? SKYBLUE : ORANGE;
-                                DrawCubeV(manos[m].pos, manos[m].tam_colision, col_m);
+                        for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                            if (manos[m].activa) {
+                                DibujarSombraEnSuelo(manos[m].pos, 0.65f, 0.65f, pj_base_y, dir_sol);
                             }
                         }
-                    }
 
-                    for (int i = 0; i < num_huevos; i++) {
-                        if (huevos[i].activo) {
-                            DrawSphere(huevos[i].pos, 0.16f, RAYWHITE);
+                        for (int i = 0; i < num_huevos; i++) {
+                            if (huevos[i].activo) {
+                                DibujarSombraEnSuelo(huevos[i].pos, 0.18f, 0.18f, pj_base_y, dir_sol);
+                            }
                         }
-                    }
 
-                    if (modelo_ok) {
-                        Color tint_mod = CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 0.5f, 0.8f }, dir_hacia_sol);
-                        modelo.model.transform = MatrixMultiply(
-                            MatrixRotateX(DEG2RAD * mod_actual_rx),
-                            MatrixRotateY(DEG2RAD * mod_actual_ry)
-                        );
-                        DrawAnimatedFaceModel(&modelo, mod_actual_pos, mod_actual_scale, tint_mod);
-                        modelo.model.transform = MatrixIdentity();
+                        if (modelo_ok) {
+                            DibujarSombraEnSuelo(mod_actual_pos, 0.75f * mod_actual_scale, 0.75f * mod_actual_scale, pj_base_y, dir_sol);
+                        }
+
+                        if (personaje_ok) {
+                            Color base_pj = (invuln_pollo_timer > 0.0f) ? RED : WHITE;
+                            Color tint_pj = CalcularTintLuzSol(base_pj, (Vector3){ 0.0f, 0.8f, 0.4f }, dir_hacia_sol);
+                            personaje.model.transform = MatrixRotateY(DEG2RAD * pj_rot_y);
+                            DrawModel(personaje.model, pj_pos, personaje.scale, tint_pj);
+                            personaje.model.transform = MatrixIdentity();
+                        }
+
+                        for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
+                            if (manos[m].activa) {
+                                if (mano_ok) {
+                                    DibujarManoObstaculo(&mano_glb, &manos[m], dir_hacia_sol);
+                                } else {
+                                    Color col_m = manos[m].es_mano_arriba ? SKYBLUE : ORANGE;
+                                    DrawCubeV(manos[m].pos, manos[m].tam_colision, col_m);
+                                }
+                            }
+                        }
+
+                        for (int i = 0; i < num_huevos; i++) {
+                            if (huevos[i].activo) {
+                                DrawSphere(huevos[i].pos, 0.16f, RAYWHITE);
+                            }
+                        }
+
+                        if (modelo_ok) {
+                            Color tint_mod = CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 0.5f, 0.8f }, dir_hacia_sol);
+                            modelo.model.transform = MatrixMultiply(
+                                MatrixRotateX(DEG2RAD * mod_actual_rx),
+                                MatrixRotateY(DEG2RAD * mod_actual_ry)
+                            );
+                            DrawAnimatedFaceModel(&modelo, mod_actual_pos, mod_actual_scale, tint_mod);
+                            modelo.model.transform = MatrixIdentity();
+                        }
                     }
                 EndMode3D();
 
-                if (seccion == SECCION_1_ANIMACION) {
+                if (seccion == SECCION_MENU) {
+                    DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.30f));
+                    int cx = GetScreenWidth() / 2;
+                    int cy = GetScreenHeight() / 2;
+
+                    const char *titulo = "JUEGO GRAFICACION";
+                    int w_t = MeasureText(titulo, 48);
+                    DrawText(titulo, cx - w_t / 2, cy - 125, 48, GOLD);
+
+                    Rectangle btn_iniciar = { cx - 125.0f, cy - 25.0f, 250.0f, 48.0f };
+                    if (DibujarBotonUI(btn_iniciar, "Iniciar juego", (Color){ 35, 115, 65, 255 }, (Color){ 50, 150, 85, 255 }, RAYWHITE)) {
+                        tiempo_sec1 = 0.0f;
+                        seccion = SECCION_1_ANIMACION;
+                    }
+
+                    Rectangle btn_salir = { cx - 125.0f, cy + 37.0f, 250.0f, 48.0f };
+                    if (DibujarBotonUI(btn_salir, "Salir", (Color){ 135, 40, 45, 255 }, (Color){ 170, 55, 60, 255 }, RAYWHITE)) {
+                        salir_solicitado = true;
+                    }
+                } else if (seccion == SECCION_1_ANIMACION) {
                     DrawText(TextFormat("SECCION 1 (2x): %.1f / %.1f s", tiempo_sec1, duracion_sec1),
                              15, 15, 20, SKYBLUE);
                     DrawText("ENTER para saltar a RONDA 1", 15, 42, 16, YELLOW);
@@ -929,19 +1072,22 @@ int main(void) {
                     }
 
                     if (seccion == SECCION_PAUSA) {
+                        int cx = GetScreenWidth() / 2;
+                        int cy = GetScreenHeight() / 2;
+
                         DrawRectangle(0, 0, GetScreenWidth(), GetScreenHeight(), Fade(BLACK, 0.55f));
                         const char *p_titulo = "JUEGO EN PAUSA";
                         int w_p = MeasureText(p_titulo, 46);
-                        DrawText(p_titulo, (GetScreenWidth() - w_p) / 2, GetScreenHeight() / 2 - 80, 46, RAYWHITE);
+                        DrawText(p_titulo, cx - w_p / 2, cy - 115, 46, RAYWHITE);
 
-                        Rectangle btn_reanudar = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 - 10, 220, 44 };
+                        Rectangle btn_reanudar = { cx - 125.0f, cy - 45.0f, 250.0f, 44.0f };
                         if (DibujarBotonUI(btn_reanudar, "Reanudar (P)", (Color){ 40, 110, 75, 255 }, (Color){ 55, 145, 95, 255 }, RAYWHITE)) {
                             seccion = SECCION_2_JUEGO;
                         }
 
-                        Rectangle btn_reiniciar_p = { (GetScreenWidth() - 220) * 0.5f, GetScreenHeight() / 2 + 46, 220, 44 };
-                        if (DibujarBotonUI(btn_reiniciar_p, "Reiniciar (R)", (Color){ 130, 65, 40, 255 }, (Color){ 165, 85, 50, 255 }, RAYWHITE)) {
-                            ReiniciarPartidaCompleta(
+                        Rectangle btn_menu = { cx - 125.0f, cy + 9.0f, 250.0f, 44.0f };
+                        if (DibujarBotonUI(btn_menu, "Regresar al menu (M)", (Color){ 45, 75, 115, 255 }, (Color){ 65, 105, 155, 255 }, RAYWHITE)) {
+                            ReiniciarEstadoPartida(
                                 personaje_ok, &personaje,
                                 area_min_x, area_max_x, area_min_z, area_max_z,
                                 pj_base_y, &pj_pos, &pj_vel_y, &en_suelo, &pj_rot_y,
@@ -949,8 +1095,16 @@ int main(void) {
                                 &ronda_actual, &vida_jefe, &vida_jefe_max,
                                 &cadencia_disparo, &cooldown_disparo,
                                 &tiempo_sec1, &tiempo_sec2, &cartel_ronda_timer,
-                                manos, huevos, num_huevos, pesos, &seccion
+                                manos, huevos, num_huevos, pesos,
+                                mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
+                                &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
+                                &seccion, SECCION_MENU
                             );
+                        }
+
+                        Rectangle btn_salir = { cx - 125.0f, cy + 63.0f, 250.0f, 44.0f };
+                        if (DibujarBotonUI(btn_salir, "Salir", (Color){ 130, 40, 45, 255 }, (Color){ 165, 55, 60, 255 }, RAYWHITE)) {
+                            salir_solicitado = true;
                         }
                     }
                 }
