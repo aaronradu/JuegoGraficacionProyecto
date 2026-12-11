@@ -11,6 +11,12 @@
 #define MAX_MANOS_OBSTACULO 2
 #define TOTAL_RONDAS 3
 
+// Indices en pesos[0..3] (Base es cuando todos los pesos son 0.0f)
+#define SHAPE_FELIZ   0
+#define SHAPE_ENOJADO 1
+#define SHAPE_ERIZADO 2
+#define SHAPE_LISO    3
+
 typedef enum {
     SECCION_MENU = 0,
     SECCION_ANIM_ENTRADA_GAVIOTA,
@@ -38,17 +44,17 @@ typedef struct {
 
 typedef struct {
     bool activa;
-    bool es_mano_arriba;   // true = altura de salto, false = altura del pollo
-    bool espejo_eje_mov;   // true = escala -1 en la direccion en que se mueven (eje Z)
+    bool es_mano_arriba;
+    bool espejo_eje_mov;
     Vector3 pos;
     Vector3 tam_colision;
     float escala_visual;
-    float rot_z;           // Rotacion actual sobre el eje Z
+    float rot_z;
     float min_eje;
     float max_eje;
     float velocidad_base;
     float velocidad;
-    int dir; // -1 o 1
+    int dir;
 } ManoObstaculo;
 
 typedef struct {
@@ -66,6 +72,16 @@ typedef struct {
     float duracion_segundos;
 } ConfigRondaGaviota;
 
+static void EstablecerExpresion(AnimatedFaceModel *modelo, bool modelo_ok, int extra_shapes, float pesos[16], int indice_shape, float peso) {
+    for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
+    if (modelo_ok && modelo && extra_shapes > 0 && indice_shape >= 0 && indice_shape < extra_shapes && indice_shape < 16) {
+        pesos[indice_shape] = Clamp(peso, 0.0f, 1.0f);
+    }
+    if (modelo_ok && modelo && extra_shapes > 0) {
+        ApplyShapeWeights(modelo, pesos);
+    }
+}
+
 static ConfigRondaGaviota ObtenerConfigRondaGaviota(int ronda) {
     if (ronda <= 1) {
         return (ConfigRondaGaviota){
@@ -82,7 +98,6 @@ static ConfigRondaGaviota ObtenerConfigRondaGaviota(int ronda) {
             .duracion_segundos = 15.0f
         };
     } else {
-        // Ronda 3: gallina rapida y cadencia de huevos azules mas alta
         return (ConfigRondaGaviota){
             .numero = 3,
             .vel_gallina = 6.4f,
@@ -94,7 +109,6 @@ static ConfigRondaGaviota ObtenerConfigRondaGaviota(int ronda) {
 
 static ConfigRondaPollo ObtenerConfigRondaPollo(int ronda) {
     if (ronda <= 1) {
-        // Ronda 1 de Fase 2 (4to round global): mas lenta
         return (ConfigRondaPollo){
             .numero = 1,
             .mult_velocidad_manos = 0.65f,
@@ -124,11 +138,11 @@ static ConfigRondaPollo ObtenerConfigRondaPollo(int ronda) {
 static int ObtenerProbabilidadEsquiveGallina(float tiempo_restante, float duracion_total) {
     float tiempo_transcurrido = duracion_total - tiempo_restante;
     if (tiempo_transcurrido <= 5.0f) {
-        return 95; // Primeros 5 segundos: 95% de esquivar
+        return 95;
     } else if (tiempo_restante <= 5.0f) {
-        return 50; // Ultimos 5 segundos: 50% de esquivar (50% de no esquivar)
+        return 50;
     } else {
-        return 80; // Segundos intermedios: 80% de exito al esquivar
+        return 80;
     }
 }
 
@@ -264,7 +278,6 @@ static void InicializarManosObstaculo(ManoObstaculo manos[MAX_MANOS_OBSTACULO], 
         z_max = max_z;
     }
 
-    // Mano 0: ARRIBA (altura de salto, mano izquierda con -1 en el eje de movimiento Z)
     manos[0].activa = true;
     manos[0].es_mano_arriba = true;
     manos[0].espejo_eje_mov = true;
@@ -277,7 +290,6 @@ static void InicializarManosObstaculo(ManoObstaculo manos[MAX_MANOS_OBSTACULO], 
     manos[0].dir = 1;
     manos[0].rot_z = 180.0f;
 
-    // Mano 1: ABAJO (altura del pollo, se puede saltar con ESPACIO)
     manos[1].activa = true;
     manos[1].es_mano_arriba = false;
     manos[1].espejo_eje_mov = false;
@@ -387,7 +399,7 @@ static void ReiniciarEstadoPartida(
     int *paso_dialogo, float *timer_anim_final, bool *gaviota_huyendo, float *timer_huida_gaviota,
     ManoObstaculo manos[MAX_MANOS_OBSTACULO],
     Huevo *huevos, int num_huevos,
-    AnimatedFaceModel *modelo, bool modelo_ok, float pesos[16],
+    AnimatedFaceModel *modelo, bool modelo_ok, int extra_shapes, float pesos[16],
     Vector3 mod_ini_pos, float mod_ini_scale, float mod_ini_rx, float mod_ini_ry,
     Vector3 *mod_actual_pos, float *mod_actual_scale, float *mod_actual_rx, float *mod_actual_ry,
     SeccionJuego *seccion,
@@ -433,10 +445,7 @@ static void ReiniciarEstadoPartida(
 
     InicializarManosObstaculo(manos, pj_pos->x, pj_base_y, area_min_z, area_max_z, cfg_p1.mult_velocidad_manos);
     for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
-    for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-    if (modelo_ok && modelo && modelo->num_shapes > 1) {
-        ApplyShapeWeights(modelo, pesos);
-    }
+    EstablecerExpresion(modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, 0.0f);
 
     if (seccion_destino == SECCION_ANIM_ENTRADA_GAVIOTA) {
         pj_pos->y = pj_base_y;
@@ -533,7 +542,6 @@ static void DibujarManoObstaculo(const GlbMapScene *mano_scene, const ManoObstac
     float base_scale = mano_scene->scale * m->escala_visual;
     float sx = base_scale;
     float sy = base_scale;
-    // Escala -1 en el eje de movimiento (eje Z)
     float sz = (m->espejo_eje_mov ? -1.0f : 1.0f) * base_scale;
 
     Matrix mat_scale = MatrixScale(sx, sy, sz);
@@ -793,7 +801,7 @@ int main(void) {
     float invuln_pollo_timer = 0.0f;
 
     int ronda_actual = 1;
-    int fase_derrota = 1; // 1 = Gaviota, 2 = Pollo
+    int fase_derrota = 1;
     ConfigRondaGaviota cfg_g1 = ObtenerConfigRondaGaviota(1);
     ConfigRondaPollo cfg_p1 = ObtenerConfigRondaPollo(1);
     float vida_jefe_max = cfg_p1.vida_jefe;
@@ -812,8 +820,6 @@ int main(void) {
     SeccionJuego seccion_antes_pausa = SECCION_2_GAVIOTA;
     bool salir_solicitado = false;
 
-    // Tiempos de SECCION_1_ANIMACION (transicion al 4to round / Fase 2):
-    // 1) Traslacion + rotacion (2.5s) -> 2) Gesto facial (1.0s) -> 3) Espera 1.5s -> 4) Dialogo "Te atraparé!!!"
     const float duracion_traslacion_rot = 2.5f;
     const float duracion_gesto_facial = 1.0f;
     const float espera_post_gesto = 1.5f;
@@ -830,7 +836,6 @@ int main(void) {
     float ciclo_aleteo = 0.0f;
     float angulo_cam_menu = 0.0f;
 
-    // Variables de animacion de victoria y derrota
     int paso_dialogo = 0;
     float timer_anim_final = 0.0f;
     bool gaviota_huyendo = false;
@@ -901,12 +906,10 @@ int main(void) {
                 camera.fovy = 55.0f;
             }
         } else if (seccion == SECCION_ANIM_DERROTA_GAVIOTA) {
-            // Voltear la camara hacia arriba mirando a la gaviota con FOV 45
             camera.position = cam_pos;
             camera.target = (Vector3){ gaviota_pos.x, gaviota_pos.y, gaviota_pos.z };
             camera.fovy = 45.0f;
         } else if (seccion == SECCION_ANIM_DERROTA_POLLO) {
-            // Zoom hacia el personaje OpenGL
             float zoom_t = Clamp(timer_anim_final * 2.2f, 0.0f, 1.0f);
             camera.position = Vector3Lerp(cam_pos, mod_actual_pos, 0.42f * zoom_t);
             camera.target = Vector3Lerp(cam_target, mod_actual_pos, 0.85f * zoom_t);
@@ -917,7 +920,6 @@ int main(void) {
             camera.fovy = (fase_activa == SECCION_2_GAVIOTA) ? fov_angular : fov;
         }
 
-        // Control de pausa especifica para la animacion del personaje GLUT y pausa general de juego
         if (seccion == SECCION_1_ANIMACION && IsKeyPressed(KEY_P)) {
             seccion = SECCION_PAUSA_ANIMACION;
             fase_activa = SECCION_1_ANIMACION;
@@ -954,7 +956,7 @@ int main(void) {
                     &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                     &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                     manos, huevos, num_huevos,
-                    &modelo, modelo_ok, pesos,
+                    &modelo, modelo_ok, extra_shapes, pesos,
                     mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                     &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                     &seccion, SECCION_ANIM_ENTRADA_GAVIOTA
@@ -1002,15 +1004,13 @@ int main(void) {
             escala_inflar_gaviota = 1.0f + 0.22f * sinf(timer_anim_final * 24.0f);
 
             if (IsKeyPressed(KEY_SPACE) || IsKeyPressed(KEY_ENTER)) {
-                // Inicia animacion del personaje GLUT antes del 4to round (Fase 2)
                 tiempo_sec1 = 0.0f;
                 dialogo_sec1_activo = false;
                 mod_actual_pos = mod_ini_pos;
                 mod_actual_scale = mod_ini_scale;
                 mod_actual_rx = mod_ini_rx;
                 mod_actual_ry = mod_ini_ry;
-                for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-                if (modelo_ok && extra_shapes > 0) ApplyShapeWeights(&modelo, pesos);
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, 0.0f);
 
                 pj_pos.y = pj_base_y;
                 pj_vel_y = 0.0f;
@@ -1029,23 +1029,17 @@ int main(void) {
             mod_actual_rx = Lerp(mod_ini_rx, mod_fin_rx, t_mov);
             mod_actual_ry = Lerp(mod_ini_ry, mod_fin_ry, t_mov);
 
-            // 2. Animacion facial comienza DESPUES de terminar traslacion y rotacion
-            float t_sk = 0.0f;
-            if (tiempo_sec1 >= duracion_traslacion_rot) {
-                t_sk = Clamp((tiempo_sec1 - duracion_traslacion_rot) / duracion_gesto_facial, 0.0f, 1.0f);
-            }
-
-            if (modelo_ok && extra_shapes > 0) {
-                for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
-                pesos[0] = t_sk;
-                ApplyShapeWeights(&modelo, pesos);
-            }
-
-            // 3. Justo despues del 1.5s de espera, activa el dialogo "Te atraparé!!!"
+            // 2. Al llegar al gesto o al dialogo "Te atraparé!!!", pone Enojado rapidamente
             if (tiempo_sec1 >= duracion_total_sec1) {
                 dialogo_sec1_activo = true;
                 float t_habla = tiempo_sec1 - duracion_total_sec1;
                 escala_inflar_modelo = 1.0f + 0.14f * sinf(t_habla * 22.0f);
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, 1.0f);
+            } else if (tiempo_sec1 >= duracion_traslacion_rot) {
+                float t_enojo = Clamp((tiempo_sec1 - duracion_traslacion_rot) / 0.25f, 0.0f, 1.0f);
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, t_enojo);
+            } else {
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, 0.0f);
             }
 
             bool avanzar_a_fase2 = (!dialogo_sec1_activo && IsKeyPressed(KEY_ENTER))
@@ -1057,10 +1051,7 @@ int main(void) {
                 mod_actual_scale = mod_fin_scale;
                 mod_actual_rx = mod_fin_rx;
                 mod_actual_ry = mod_fin_ry;
-                if (modelo_ok && extra_shapes > 0) {
-                    pesos[0] = 1.0f;
-                    ApplyShapeWeights(&modelo, pesos);
-                }
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, 1.0f);
 
                 ronda_actual = 1;
                 vida_pollo = vida_max;
@@ -1088,8 +1079,7 @@ int main(void) {
                 mod_actual_scale = mod_ini_scale;
                 mod_actual_rx = mod_ini_rx;
                 mod_actual_ry = mod_ini_ry;
-                for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-                if (modelo_ok && extra_shapes > 0) ApplyShapeWeights(&modelo, pesos);
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, 0.0f);
                 seccion = SECCION_1_ANIMACION;
             } else if (IsKeyPressed(KEY_ENTER)) {
                 dialogo_sec1_activo = false;
@@ -1097,10 +1087,7 @@ int main(void) {
                 mod_actual_scale = mod_fin_scale;
                 mod_actual_rx = mod_fin_rx;
                 mod_actual_ry = mod_fin_ry;
-                if (modelo_ok && extra_shapes > 0) {
-                    pesos[0] = 1.0f;
-                    ApplyShapeWeights(&modelo, pesos);
-                }
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, 1.0f);
 
                 ronda_actual = 1;
                 vida_pollo = vida_max;
@@ -1129,7 +1116,7 @@ int main(void) {
                     &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                     &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                     manos, huevos, num_huevos,
-                    &modelo, modelo_ok, pesos,
+                    &modelo, modelo_ok, extra_shapes, pesos,
                     mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                     &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                     &seccion, SECCION_MENU
@@ -1157,7 +1144,6 @@ int main(void) {
                 seccion = SECCION_ANIM_DERROTA_GAVIOTA;
             }
 
-            // Control de la gaviota (mismo eje Z que la gallina, volando alto)
             float vel_gaviota = 5.4f;
             if (IsKeyDown(KEY_D)) {
                 gaviota_pos.z -= vel_gaviota * dt;
@@ -1171,7 +1157,6 @@ int main(void) {
             gaviota_pos.z = Clamp(gaviota_pos.z, area_min_z, area_max_z);
             gaviota_pos.y = gaviota_base_y + sinf(ciclo_aleteo) * 0.08f;
 
-            // Soltar huevo azul verticalmente con S (95% primeros 5s, 80% intermedios, 50% ultimos 5s)
             if (IsKeyDown(KEY_S) && cooldown_disparo <= 0.0f) {
                 int prob_esquive = ObtenerProbabilidadEsquiveGallina(tiempo_ronda, tiempo_ronda_max);
                 Vector3 origen_huevo = { gaviota_pos.x, gaviota_pos.y - 0.35f, gaviota_pos.z };
@@ -1180,7 +1165,6 @@ int main(void) {
                 cooldown_disparo = cadencia_disparo;
             }
 
-            // Movimiento y evasion de la gallina segun gallina_lo_esquiva
             bool esquivando = false;
             for (int i = 0; i < num_huevos; i++) {
                 if (huevos[i].activo && huevos[i].es_azul && huevos[i].gallina_lo_esquiva && huevos[i].pos.y > pj_base_y + 0.25f) {
@@ -1212,7 +1196,6 @@ int main(void) {
             }
             pj_rot_y = (gallina_dir > 0) ? 180.0f : 0.0f;
 
-            // Fisica e impacto de los huevos azules
             float gravedad = -18.0f;
             float radio_huevo = 0.17f;
             BoundingBox box_gallina = ObtenerBoundingBoxPollo(pj_pos);
@@ -1248,7 +1231,6 @@ int main(void) {
                         &cartel_ronda_timer, huevos, num_huevos
                     );
                 } else {
-                    // Termina fase 1 (3 rounds) -> gaviota se acerca y dice "Mua ja ja ja ja"
                     gaviota_vic_ini = gaviota_pos;
                     timer_anim_final = 0.0f;
                     for (int i = 0; i < num_huevos; i++) huevos[i].activo = false;
@@ -1328,7 +1310,6 @@ int main(void) {
                     manos[m].dir = 1;
                 }
 
-                // Rotar suavemente sobre el eje Z segun la direccion en la que avanza o regresa
                 float rot_objetivo = (manos[m].dir > 0) ? 180.0f : 0.0f;
                 float diff = rot_objetivo - manos[m].rot_z;
                 while (diff > 180.0f) diff -= 360.0f;
@@ -1402,21 +1383,13 @@ int main(void) {
             timer_anim_final += dt;
 
             if (paso_dialogo < 2) {
-                // La gallina se infla y desinfla rapidamente para simular que habla
                 escala_inflar_gallina = 1.0f + 0.24f * sinf(timer_anim_final * 24.0f);
-                if (modelo_ok && extra_shapes > 0) {
-                    for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
-                    pesos[0] = 1.0f;
-                    ApplyShapeWeights(&modelo, pesos);
-                }
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, 1.0f);
             } else {
-                // El personaje GLUT intercala rapidamente entre la shapekey 1 y su figura base
+                // Cuando habla en la pantalla de victoria, alterna aun mas rapido entre Feliz y Base
                 escala_inflar_gallina = 1.0f;
-                if (modelo_ok && extra_shapes > 0) {
-                    for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
-                    pesos[0] = 0.5f + 0.5f * sinf(timer_anim_final * 22.0f);
-                    ApplyShapeWeights(&modelo, pesos);
-                }
+                bool es_feliz = ((int)(timer_anim_final * 8.0f) % 2) == 0;
+                EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, es_feliz ? 1.0f : 0.0f);
             }
 
             if (IsKeyPressed(KEY_SPACE)) {
@@ -1438,7 +1411,6 @@ int main(void) {
                     gaviota_rot_y = 0.0f;
                 }
             } else {
-                // La gaviota deja de hablar y se va volando hacia arriba y lejos
                 escala_inflar_gaviota = 1.0f;
                 timer_huida_gaviota += dt;
                 gaviota_pos.y += 4.2f * dt;
@@ -1450,15 +1422,11 @@ int main(void) {
             }
         } else if (seccion == SECCION_ANIM_DERROTA_POLLO) {
             timer_anim_final += dt;
-            // Se infla y desinfla mientras alterna rapidamente entre sus expresiones
+            // Al decir "Yo queria mis nuggets", alterna entre Liso y Erizado
             escala_inflar_modelo = 1.0f + 0.20f * sinf(timer_anim_final * 24.0f);
-
-            if (modelo_ok && extra_shapes > 0) {
-                for (int i = 0; i < extra_shapes && i < 16; i++) pesos[i] = 0.0f;
-                int idx_expr = ((int)(timer_anim_final * 8.0f)) % extra_shapes;
-                pesos[idx_expr] = 0.65f + 0.35f * sinf(timer_anim_final * 24.0f);
-                ApplyShapeWeights(&modelo, pesos);
-            }
+			bool toca_erizado = ((int)(timer_anim_final * 6.0f) % 2) == 0;
+            int idx_shape = toca_erizado ? SHAPE_ERIZADO : SHAPE_LISO;
+            EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, idx_shape, 1.0f);
 
             if (IsKeyPressed(KEY_SPACE)) {
                 seccion = SECCION_DERROTA;
@@ -1479,7 +1447,7 @@ int main(void) {
                     &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                     &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                     manos, huevos, num_huevos,
-                    &modelo, modelo_ok, pesos,
+                    &modelo, modelo_ok, extra_shapes, pesos,
                     mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                     &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                     &seccion, SECCION_ANIM_ENTRADA_GAVIOTA
@@ -1500,7 +1468,7 @@ int main(void) {
                     &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                     &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                     manos, huevos, num_huevos,
-                    &modelo, modelo_ok, pesos,
+                    &modelo, modelo_ok, extra_shapes, pesos,
                     mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                     &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                     &seccion, SECCION_MENU
@@ -1548,7 +1516,7 @@ int main(void) {
                         &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                         &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                         manos, huevos, num_huevos,
-                        &modelo, modelo_ok, pesos,
+                        &modelo, modelo_ok, extra_shapes, pesos,
                         mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                         &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                         &seccion, SECCION_ANIM_ENTRADA_GAVIOTA
@@ -1571,7 +1539,7 @@ int main(void) {
                         &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                         &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                         manos, huevos, num_huevos,
-                        &modelo, modelo_ok, pesos,
+                        &modelo, modelo_ok, extra_shapes, pesos,
                         mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                         &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                         &seccion, SECCION_MENU
@@ -1612,7 +1580,7 @@ int main(void) {
                         &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                         &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                         manos, huevos, num_huevos,
-                        &modelo, modelo_ok, pesos,
+                        &modelo, modelo_ok, extra_shapes, pesos,
                         mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                         &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                         &seccion, SECCION_ANIM_ENTRADA_GAVIOTA
@@ -1635,7 +1603,7 @@ int main(void) {
                         &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                         &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                         manos, huevos, num_huevos,
-                        &modelo, modelo_ok, pesos,
+                        &modelo, modelo_ok, extra_shapes, pesos,
                         mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                         &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                         &seccion, SECCION_MENU
@@ -1691,7 +1659,6 @@ int main(void) {
                             DibujarSombraEnSuelo(mod_actual_pos, 0.75f * s_mod_sombra, 0.75f * s_mod_sombra, pj_base_y, dir_sol);
                         }
 
-                        // Dibujar gallina (con efecto inflar/desinflar al hablar)
                         if (personaje_ok) {
                             Color base_pj = (fase_activa == SECCION_3_POLLO && invuln_pollo_timer > 0.0f) ? RED : WHITE;
                             Color tint_pj = CalcularTintLuzSol(base_pj, (Vector3){ 0.0f, 0.8f, 0.4f }, dir_hacia_sol);
@@ -1701,7 +1668,6 @@ int main(void) {
                             personaje.model.transform = MatrixIdentity();
                         }
 
-                        // Dibujar gaviota volando (con efecto inflar/desinflar al hablar)
                         if (mostrar_gaviota) {
                             if (gaviota_ok) {
                                 Color tint_gav = CalcularTintLuzSol(WHITE, (Vector3){ 0.0f, 0.9f, 0.2f }, dir_hacia_sol);
@@ -1714,7 +1680,6 @@ int main(void) {
                             }
                         }
 
-                        // Dibujar manos obstaculo en Fase Pollo
                         if (mostrar_manos) {
                             for (int m = 0; m < MAX_MANOS_OBSTACULO; m++) {
                                 if (manos[m].activa) {
@@ -1728,7 +1693,6 @@ int main(void) {
                             }
                         }
 
-                        // Dibujar huevos (azules para gaviota, blancos para gallina)
                         for (int i = 0; i < num_huevos; i++) {
                             if (huevos[i].activo) {
                                 Color col_huevo = huevos[i].es_azul ? (Color){ 65, 175, 255, 255 } : RAYWHITE;
@@ -1773,7 +1737,7 @@ int main(void) {
                             &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                             &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                             manos, huevos, num_huevos,
-                            &modelo, modelo_ok, pesos,
+                            &modelo, modelo_ok, extra_shapes, pesos,
                             mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                             &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                             &seccion, SECCION_ANIM_ENTRADA_GAVIOTA
@@ -1801,7 +1765,7 @@ int main(void) {
                         if (tiempo_sec1 >= duracion_traslacion_rot + duracion_gesto_facial) {
                             etapa_txt = "Preparando diálogo...";
                         } else if (tiempo_sec1 >= duracion_traslacion_rot) {
-                            etapa_txt = "Gesto facial";
+                            etapa_txt = "Gesto facial (Enojado)";
                         }
                         DrawText(TextFormat("TRANSICIÓN FASE 2 (4to Round): %s (%.1f / %.1f s)", etapa_txt, tiempo_sec1, duracion_total_sec1),
                                  15, 15, 20, SKYBLUE);
@@ -1847,8 +1811,7 @@ int main(void) {
                             mod_actual_scale = mod_ini_scale;
                             mod_actual_rx = mod_ini_rx;
                             mod_actual_ry = mod_ini_ry;
-                            for (int i = 0; i < 16; i++) pesos[i] = 0.0f;
-                            if (modelo_ok && extra_shapes > 0) ApplyShapeWeights(&modelo, pesos);
+                            EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_FELIZ, 0.0f);
                             seccion = SECCION_1_ANIMACION;
                         }
 
@@ -1859,10 +1822,7 @@ int main(void) {
                             mod_actual_scale = mod_fin_scale;
                             mod_actual_rx = mod_fin_rx;
                             mod_actual_ry = mod_fin_ry;
-                            if (modelo_ok && extra_shapes > 0) {
-                                pesos[0] = 1.0f;
-                                ApplyShapeWeights(&modelo, pesos);
-                            }
+                            EstablecerExpresion(&modelo, modelo_ok, extra_shapes, pesos, SHAPE_ENOJADO, 1.0f);
 
                             ronda_actual = 1;
                             vida_pollo = vida_max;
@@ -1894,7 +1854,7 @@ int main(void) {
                                 &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                                 &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                                 manos, huevos, num_huevos,
-                                &modelo, modelo_ok, pesos,
+                                &modelo, modelo_ok, extra_shapes, pesos,
                                 mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                                 &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                                 &seccion, SECCION_MENU
@@ -2017,7 +1977,7 @@ int main(void) {
                                 &tiempo_ronda, &tiempo_ronda_max, &cartel_ronda_timer,
                                 &paso_dialogo, &timer_anim_final, &gaviota_huyendo, &timer_huida_gaviota,
                                 manos, huevos, num_huevos,
-                                &modelo, modelo_ok, pesos,
+                                &modelo, modelo_ok, extra_shapes, pesos,
                                 mod_ini_pos, mod_ini_scale, mod_ini_rx, mod_ini_ry,
                                 &mod_actual_pos, &mod_actual_scale, &mod_actual_rx, &mod_actual_ry,
                                 &seccion, SECCION_MENU
