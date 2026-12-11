@@ -2,6 +2,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
+#include "rlgl.h"
 
 static void TrimWhitespace(char *str) {
     if (!str) return;
@@ -71,6 +73,9 @@ bool LoadGlbMap(GlbMapScene *out, const char *glb_path, Vector3 default_pos, flo
         return false;
     }
 
+    // Garantiza normales validas (si el GLB no las trae se calculan aqui)
+    RecalcularNormalesModelo(&out->model, false);
+
     out->loaded = true;
     return true;
 }
@@ -86,4 +91,100 @@ void UnloadGlbMap(GlbMapScene *map) {
         UnloadModel(map->model);
     }
     memset(map, 0, sizeof(*map));
+}
+
+// ---------------------------------------------------------------------------
+// Normales
+// ---------------------------------------------------------------------------
+static void CalcularNormalesMalla(Mesh *mesh) {
+    int vc = mesh->vertexCount;
+    if (!mesh->vertices || vc <= 0) return;
+
+    if (!mesh->normals) {
+        mesh->normals = (float *)MemAlloc((unsigned int)vc * 3 * sizeof(float));
+        if (!mesh->normals) return;
+    } else {
+        memset(mesh->normals, 0, (size_t)vc * 3 * sizeof(float));
+    }
+
+    int tris = mesh->triangleCount;
+    for (int t = 0; t < tris; t++) {
+        int i0, i1, i2;
+        if (mesh->indices) {
+            i0 = mesh->indices[t * 3 + 0];
+            i1 = mesh->indices[t * 3 + 1];
+            i2 = mesh->indices[t * 3 + 2];
+        } else {
+            i0 = t * 3 + 0;
+            i1 = t * 3 + 1;
+            i2 = t * 3 + 2;
+        }
+        if (i0 >= vc || i1 >= vc || i2 >= vc) continue;
+
+        const float *a = &mesh->vertices[i0 * 3];
+        const float *b = &mesh->vertices[i1 * 3];
+        const float *c = &mesh->vertices[i2 * 3];
+
+        float e1x = b[0] - a[0], e1y = b[1] - a[1], e1z = b[2] - a[2];
+        float e2x = c[0] - a[0], e2y = c[1] - a[1], e2z = c[2] - a[2];
+
+        // Producto cruz SIN normalizar: pondera por area del triangulo (normales suaves)
+        float nx = e1y * e2z - e1z * e2y;
+        float ny = e1z * e2x - e1x * e2z;
+        float nz = e1x * e2y - e1y * e2x;
+
+        int idx[3] = { i0, i1, i2 };
+        for (int k = 0; k < 3; k++) {
+            mesh->normals[idx[k] * 3 + 0] += nx;
+            mesh->normals[idx[k] * 3 + 1] += ny;
+            mesh->normals[idx[k] * 3 + 2] += nz;
+        }
+    }
+
+    for (int v = 0; v < vc; v++) {
+        float *n = &mesh->normals[v * 3];
+        float len = sqrtf(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (len > 1e-8f) {
+            n[0] /= len; n[1] /= len; n[2] /= len;
+        } else {
+            n[0] = 0.0f; n[1] = 1.0f; n[2] = 0.0f;
+        }
+    }
+}
+
+static void SubirNormalesGPU(Mesh *mesh) {
+    if (mesh->vaoId == 0 || !mesh->vboId) return; // malla aun no subida a la GPU
+
+    if (mesh->vboId[2] != 0) {
+        // Ya existia el buffer de normales: solo se actualiza
+        UpdateMeshBuffer(*mesh, 2, mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), 0);
+    } else {
+        // La malla se subio sin normales: se crea el buffer y se enlaza al atributo 2
+        rlEnableVertexArray(mesh->vaoId);
+        mesh->vboId[2] = rlLoadVertexBuffer(mesh->normals, mesh->vertexCount * 3 * (int)sizeof(float), false);
+        rlSetVertexAttribute(2, 3, RL_FLOAT, false, 0, 0);
+        rlEnableVertexAttribute(2);
+        rlDisableVertexArray();
+    }
+}
+
+void RecalcularNormalesModelo(Model *model, bool forzar) {
+    if (!model) return;
+    for (int i = 0; i < model->meshCount; i++) {
+        Mesh *mesh = &model->meshes[i];
+        bool faltan = (mesh->normals == NULL);
+        if (!faltan && !forzar) continue;
+
+        CalcularNormalesMalla(mesh);
+        if (mesh->normals) SubirNormalesGPU(mesh);
+        TraceLog(LOG_INFO, "Normales %s en malla %d (%d vertices)",
+                 faltan ? "calculadas" : "recalculadas", i, mesh->vertexCount);
+    }
+}
+
+void AsignarShaderModelo(Model *model, Shader shader) {
+    if (!model) return;
+    for (int i = 0; i < model->materialCount; i++) {
+        model->materials[i].shader = shader;
+    }
 }

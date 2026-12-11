@@ -23,4 +23,12 @@ bool LoadGlbMap(GlbMapScene *out, const char *glb_path, Vector3 default_pos, flo
 void DrawGlbMap(const GlbMapScene *map, Color tint);
 void UnloadGlbMap(GlbMapScene *map);
 
+// Calcula normales para todas las mallas del modelo.
+// forzar=false: solo calcula las mallas que NO traen normales.
+// forzar=true : recalcula siempre (ignora las normales del archivo).
+void RecalcularNormalesModelo(Model *model, bool forzar);
+
+// Asigna un shader a todos los materiales del modelo (el shader NO se descarga con UnloadModel).
+void AsignarShaderModelo(Model *model, Shader shader);
+
 #endif // MAPA_GLB_H
