@@ -4,101 +4,8 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "ConstruirModelo.h"
+#include "ConfigJuego.h"
 #include "MapaGLB.h"
-
-static bool CargarCamaraGuardada(const char *path, Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-
-    char line[512];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-        if (*p == '\0' || *p == '#') continue;
-
-        float px, py, pz, tx, ty, tz, fov;
-        if (sscanf(p, "%f %f %f %f %f %f %f", &px, &py, &pz, &tx, &ty, &tz, &fov) == 7) {
-            *out_pos = (Vector3){ px, py, pz };
-            *out_target = (Vector3){ tx, ty, tz };
-            if (fov >= 15.0f && fov <= 110.0f) {
-                *out_fov = fov;
-            }
-            fclose(f);
-            return true;
-        }
-    }
-
-    fclose(f);
-    return false;
-}
-
-static bool ExportarCamaraInicial(const char *path, Camera3D cam) {
-    FILE *f = fopen(path, "w");
-    if (!f) {
-        TraceLog(LOG_ERROR, "No se pudo guardar la camara en %s", path);
-        return false;
-    }
-
-    fprintf(f, "# Posicion inicial de camara exportada desde Raylib\n");
-    fprintf(f, "# Formato: POS_X POS_Y POS_Z TARGET_X TARGET_Y TARGET_Z FOV\n");
-    fprintf(f, "%.4f %.4f %.4f %.4f %.4f %.4f %.2f\n",
-            cam.position.x, cam.position.y, cam.position.z,
-            cam.target.x, cam.target.y, cam.target.z,
-            cam.fovy);
-
-    fclose(f);
-    printf("Camara exportada a %s -> Pos: (%.2f, %.2f, %.2f) | Target: (%.2f, %.2f, %.2f) | FOV: %.1f\n",
-           path,
-           cam.position.x, cam.position.y, cam.position.z,
-           cam.target.x, cam.target.y, cam.target.z,
-           cam.fovy);
-    return true;
-}
-
-static bool CargarUbicacionModelo(const char *path, Vector3 *out_pos, float *out_scale, float *out_rot_x, float *out_rot_y) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-
-    char line[512];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-        if (*p == '\0' || *p == '#') continue;
-
-        float x, y, z, scale = 1.0f, rx = 0.0f, ry = 0.0f;
-        int count = sscanf(p, "%f %f %f %f %f %f", &x, &y, &z, &scale, &rx, &ry);
-        if (count >= 3) {
-            *out_pos = (Vector3){ x, y, z };
-            if (count >= 4 && scale > 0.0f) {
-                *out_scale = scale;
-            }
-            if (count >= 5) *out_rot_x = rx;
-            if (count >= 6) *out_rot_y = ry;
-            fclose(f);
-            return true;
-        }
-    }
-
-    fclose(f);
-    return false;
-}
-
-static bool ExportarUbicacionModelo(const char *path, Vector3 pos, float scale, float rot_x, float rot_y) {
-    FILE *f = fopen(path, "w");
-    if (!f) {
-        TraceLog(LOG_ERROR, "No se pudo guardar la ubicacion del modelo en %s", path);
-        return false;
-    }
-
-    fprintf(f, "# Ubicacion del modelo animado exportada desde Raylib\n");
-    fprintf(f, "# Formato: X Y Z ESCALA ROT_X ROT_Y\n");
-    fprintf(f, "%.4f %.4f %.4f %.4f %.2f %.2f\n", pos.x, pos.y, pos.z, scale, rot_x, rot_y);
-
-    fclose(f);
-    printf("Modelo exportado a %s -> Pos: (%.2f, %.2f, %.2f) | Escala: %.2f | Rot: (%.1f, %.1f)\n",
-           path, pos.x, pos.y, pos.z, scale, rot_x, rot_y);
-    return true;
-}
 
 int main(void) {
     InitWindow(960, 640, "Prueba GLB + Modelo Animado + Camara - Raylib");
@@ -108,7 +15,7 @@ int main(void) {
     Vector3 cam_target = { 0.0f, 1.0f, 0.0f };
     float fov = 45.0f;
 
-    bool cam_cargada = CargarCamaraGuardada("assets/camara_inicial.txt", &cam_pos, &cam_target, &fov);
+    bool cam_cargada = CargarCamaraGuardada(CONFIG_JUEGO_PATH, &cam_pos, &cam_target, &fov);
 
     Vector3 dir_inicial = Vector3Subtract(cam_target, cam_pos);
     float dist_inicial = Vector3Length(dir_inicial);
@@ -134,10 +41,10 @@ int main(void) {
     GlbMapScene mapa = { 0 };
     GlbMapScene personaje = { 0 };
 
-    bool cfg_mapa_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "MAPA", &cfg_mapa);
+    bool cfg_mapa_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "MAPA", &cfg_mapa);
     bool mapa_ok = cfg_mapa_ok && LoadGlbMap(&mapa, cfg_mapa.filepath, cfg_mapa.position, cfg_mapa.scale);
 
-    bool cfg_pers_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "PERSONAJE", &cfg_personaje);
+    bool cfg_pers_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "PERSONAJE", &cfg_personaje);
     bool personaje_ok = cfg_pers_ok && LoadGlbMap(&personaje, cfg_personaje.filepath, cfg_personaje.position, cfg_personaje.scale);
 
     AnimatedFaceModel modelo = { 0 };
@@ -147,7 +54,7 @@ int main(void) {
     float modelo_scale = 1.0f;
     float modelo_rot_x = 0.0f;
     float modelo_rot_y = 0.0f;
-    bool modelo_cargado_pos = CargarUbicacionModelo("assets/ubicacion_modelo.txt", &modelo_pos, &modelo_scale, &modelo_rot_x, &modelo_rot_y);
+    bool modelo_cargado_pos = CargarUbicacionModelo(CONFIG_JUEGO_PATH, CFG_CLAVE_MODELO_INI, &modelo_pos, &modelo_scale, &modelo_rot_x, &modelo_rot_y);
 
     bool modo_objeto = false; // false = Camara, true = Objeto
 
@@ -252,11 +159,11 @@ int main(void) {
 
         // Exportar camara con C y modelo con G
         if (IsKeyPressed(KEY_C)) {
-            ultimo_cam_ok = ExportarCamaraInicial("assets/camara_inicial.txt", camera);
+            ultimo_cam_ok = GuardarCamaraInicial(CONFIG_JUEGO_PATH, camera.position, camera.target, camera.fovy);
             aviso_cam_timer = 2.5f;
         }
         if (IsKeyPressed(KEY_G)) {
-            ultimo_mod_ok = ExportarUbicacionModelo("assets/ubicacion_modelo.txt", modelo_pos, modelo_scale, modelo_rot_x, modelo_rot_y);
+            ultimo_mod_ok = GuardarUbicacionModelo(CONFIG_JUEGO_PATH, CFG_CLAVE_MODELO_INI, modelo_pos, modelo_scale, modelo_rot_x, modelo_rot_y);
             modelo_cargado_pos = ultimo_mod_ok;
             aviso_mod_timer = 2.5f;
         }
@@ -295,11 +202,11 @@ int main(void) {
                      15, 64, 15, YELLOW);
 
             if (aviso_cam_timer > 0.0f) {
-                DrawText(ultimo_cam_ok ? "Camara guardada en assets/camara_inicial.txt" : "Error al guardar camara",
+                DrawText(ultimo_cam_ok ? "CAMARA guardada en assets/config.txt" : "Error al guardar camara",
                          15, 88, 18, ultimo_cam_ok ? GREEN : RED);
             }
             if (aviso_mod_timer > 0.0f) {
-                DrawText(ultimo_mod_ok ? "Ubicacion guardada en assets/ubicacion_modelo.txt" : "Error al guardar ubicacion",
+                DrawText(ultimo_mod_ok ? "MODELO_INICIAL guardado en assets/config.txt" : "Error al guardar ubicacion",
                          15, 112, 18, ultimo_mod_ok ? SKYBLUE : RED);
             }
         EndDrawing();

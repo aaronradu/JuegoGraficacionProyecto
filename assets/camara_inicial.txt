@@ -1,3 +1,0 @@
-# Posicion inicial de camara exportada desde Raylib
-# Formato: POS_X POS_Y POS_Z TARGET_X TARGET_Y TARGET_Z FOV
-13.6396 1.4376 -0.2186 12.6399 1.4137 -0.2299 40.56

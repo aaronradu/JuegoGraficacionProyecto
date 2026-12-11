@@ -1,3 +1,0 @@
-# Ubicacion del modelo animado exportada desde Raylib
-# Formato: X Y Z ESCALA ROT_X ROT_Y
--7.6203 1.9994 -0.6291 2.0668 -357.25 -268.20

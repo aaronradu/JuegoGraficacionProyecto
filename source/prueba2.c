@@ -4,75 +4,17 @@
 #include "raylib.h"
 #include "raymath.h"
 #include "ConstruirModelo.h"
+#include "ConfigJuego.h"
 #include "MapaGLB.h"
 
-static bool CargarCamaraGuardada(const char *path, Vector3 *out_pos, Vector3 *out_target, float *out_fov) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-
-    char line[512];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-        if (*p == '\0' || *p == '#') continue;
-
-        float px, py, pz, tx, ty, tz, fov;
-        if (sscanf(p, "%f %f %f %f %f %f %f", &px, &py, &pz, &tx, &ty, &tz, &fov) == 7) {
-            *out_pos = (Vector3){ px, py, pz };
-            *out_target = (Vector3){ tx, ty, tz };
-            if (fov >= 15.0f && fov <= 110.0f) {
-                *out_fov = fov;
-            }
-            fclose(f);
-            return true;
-        }
-    }
-
-    fclose(f);
-    return false;
-}
-
-static bool CargarAreaGuardada(const char *path, float *cx, float *cz, float *half_x, float *half_z) {
-    FILE *f = fopen(path, "r");
-    if (!f) return false;
-
-    char line[512];
-    while (fgets(line, sizeof(line), f) != NULL) {
-        char *p = line;
-        while (*p == ' ' || *p == '\t' || *p == '\r' || *p == '\n') p++;
-        if (*p == '\0' || *p == '#') continue;
-
-        float min_x, max_x, min_z, max_z;
-        if (sscanf(p, "%f %f %f %f", &min_x, &max_x, &min_z, &max_z) == 4) {
-            *cx = 0.5f * (min_x + max_x);
-            *cz = 0.5f * (min_z + max_z);
-            *half_x = 0.5f * fabsf(max_x - min_x);
-            *half_z = 0.5f * fabsf(max_z - min_z);
-            if (*half_x < 0.5f) *half_x = 0.5f;
-            if (*half_z < 0.5f) *half_z = 0.5f;
-            fclose(f);
-            return true;
-        }
-    }
-
-    fclose(f);
-    return false;
-}
-
-static bool ExportarAreaJuego(const char *path, float min_x, float max_x, float min_z, float max_z) {
-    FILE *f = fopen(path, "w");
-    if (!f) {
-        TraceLog(LOG_ERROR, "No se pudo guardar el area en %s", path);
-        return false;
-    }
-
-    fprintf(f, "# Area de juego exportada desde prueba2\n");
-    fprintf(f, "# Formato: MIN_X MAX_X MIN_Z MAX_Z\n");
-    fprintf(f, "%.4f %.4f %.4f %.4f\n", min_x, max_x, min_z, max_z);
-    fclose(f);
-
-    printf("Area exportada a %s -> X:[%.2f, %.2f] Z:[%.2f, %.2f]\n",
-           path, min_x, max_x, min_z, max_z);
+// El editor trabaja con centro + mitades; en config.txt el area se guarda como MIN/MAX.
+static bool CargarAreaCentroMitades(const char *path, float *cx, float *cz, float *half_x, float *half_z) {
+    float min_x, max_x, min_z, max_z;
+    if (!CargarAreaGuardada(path, &min_x, &max_x, &min_z, &max_z)) return false;
+    *cx = 0.5f * (min_x + max_x);
+    *cz = 0.5f * (min_z + max_z);
+    *half_x = fmaxf(0.5f, 0.5f * (max_x - min_x));
+    *half_z = fmaxf(0.5f, 0.5f * (max_z - min_z));
     return true;
 }
 
@@ -119,7 +61,7 @@ int main(void) {
     Vector3 cam_pos = { 0.0f, 5.0f, 11.0f };
     Vector3 cam_target = { 0.0f, 1.0f, 0.0f };
     float fov = 45.0f;
-    CargarCamaraGuardada("assets/camara_inicial.txt", &cam_pos, &cam_target, &fov);
+    CargarCamaraGuardada(CONFIG_JUEGO_PATH, &cam_pos, &cam_target, &fov);
 
     Camera3D camera = {
         .position   = cam_pos,
@@ -134,17 +76,17 @@ int main(void) {
     GlbMapScene mapa = { 0 };
     GlbMapScene personaje = { 0 };
 
-    bool cfg_mapa_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "MAPA", &cfg_mapa);
+    bool cfg_mapa_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "MAPA", &cfg_mapa);
     bool mapa_ok = cfg_mapa_ok && LoadGlbMap(&mapa, cfg_mapa.filepath, cfg_mapa.position, cfg_mapa.scale);
 
-    bool cfg_pers_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "PERSONAJE", &cfg_personaje);
+    bool cfg_pers_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "PERSONAJE", &cfg_personaje);
     bool personaje_ok = cfg_pers_ok && LoadGlbMap(&personaje, cfg_personaje.filepath, cfg_personaje.position, cfg_personaje.scale);
 
     float area_cx = 0.0f;
     float area_cz = 0.0f;
     float area_half_x = 5.0f;
     float area_half_z = 5.0f;
-    CargarAreaGuardada("assets/area_juego.txt", &area_cx, &area_cz, &area_half_x, &area_half_z);
+    CargarAreaCentroMitades(CONFIG_JUEGO_PATH, &area_cx, &area_cz, &area_half_x, &area_half_z);
 
     bool modo_escalar_area = false; // false = TRASLADAR, true = ESCALAR
 
@@ -193,7 +135,7 @@ int main(void) {
         float area_max_z = area_cz + area_half_z;
 
         if (IsKeyPressed(KEY_G)) {
-            ultimo_export_ok = ExportarAreaJuego("assets/area_juego.txt", area_min_x, area_max_x, area_min_z, area_max_z);
+            ultimo_export_ok = GuardarAreaJuego(CONFIG_JUEGO_PATH, area_min_x, area_max_x, area_min_z, area_max_z);
             aviso_timer = 2.5f;
         }
 
@@ -259,14 +201,14 @@ int main(void) {
                      modo_escalar_area ? "ESCALAR" : "TRASLADAR",
                      area_cx, area_cz, area_min_x, area_max_x, area_min_z, area_max_z),
                      15, 15, 17, RAYWHITE);
-            DrawText("Flechas: Trasladar/Escalar area | WASD: Mover PJ | ESPACIO: Saltar | G: Exportar area_juego.txt",
+            DrawText("Flechas: Trasladar/Escalar area | WASD: Mover PJ | ESPACIO: Saltar | G: Guardar AREA en config.txt",
                      15, 40, 16, YELLOW);
 
             if (toco_borde) {
                 DrawText("Limite de area alcanzado", 15, 65, 18, RED);
             }
             if (aviso_timer > 0.0f) {
-                DrawText(ultimo_export_ok ? "Area guardada en assets/area_juego.txt" : "Error al guardar area",
+                DrawText(ultimo_export_ok ? "AREA guardada en assets/config.txt" : "Error al guardar area",
                          15, 90, 18, ultimo_export_ok ? GREEN : RED);
             }
         EndDrawing();

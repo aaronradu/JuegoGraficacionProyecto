@@ -1,0 +1,19 @@
+# ============================================================
+#  config.txt  -  UNICO archivo de configuracion del juego
+#  Colocalo en:  assets/config.txt
+#  Formato por linea:  CLAVE valores...    (# = comentario)
+# ============================================================
+
+# ARCHIVO.glb  X Y Z  ESCALA
+MAPA            mapa.glb       0 0 0 1
+PERSONAJE       personaje.glb  0 0 0 1
+
+# POS_X POS_Y POS_Z  TARGET_X TARGET_Y TARGET_Z  FOV
+CAMARA          0 4 10  0 1 0  45
+
+# X Y Z  ESCALA  ROT_X ROT_Y
+MODELO_INICIAL  0 1 -2  1 0 0
+MODELO_FINAL    0 1 -2  1 0 0
+
+# MIN_X MAX_X MIN_Z MAX_Z
+AREA            -5 5 -5 5

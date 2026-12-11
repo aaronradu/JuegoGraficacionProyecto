@@ -1,3 +1,0 @@
-# Area de juego exportada desde prueba2
-# Formato: MIN_X MAX_X MIN_Z MAX_Z
--0.1929 7.4065 -6.1969 4.6051

@@ -201,7 +201,7 @@ int main(void) {
     Vector3 cam_pos = cam_default_pos;
     Vector3 cam_target = cam_default_target;
     float fov = fov_default;
-    CargarCamaraGuardada("assets/camara_inicial.txt", &cam_pos, &cam_target, &fov);
+    CargarCamaraGuardada(CONFIG_JUEGO_PATH, &cam_pos, &cam_target, &fov);
     float fov_angular = fminf(fov + 20.0f, 80.0f);
 
     Camera3D camera = {
@@ -219,10 +219,10 @@ int main(void) {
     GlbMapScene mano_glb = { 0 };
     GlbMapScene gaviota_glb = { 0 };
 
-    bool cfg_mapa_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "MAPA", &cfg_mapa);
+    bool cfg_mapa_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "MAPA", &cfg_mapa);
     bool mapa_ok = cfg_mapa_ok && LoadGlbMap(&mapa, cfg_mapa.filepath, cfg_mapa.position, cfg_mapa.scale);
 
-    bool cfg_pers_ok = LoadGlbConfigByKey("assets/mapa_actual.txt", "assets", "PERSONAJE", &cfg_personaje);
+    bool cfg_pers_ok = LoadGlbConfigByKey(CONFIG_JUEGO_PATH, "assets", "PERSONAJE", &cfg_personaje);
     bool personaje_ok = cfg_pers_ok && LoadGlbMap(&personaje, cfg_personaje.filepath, cfg_personaje.position, cfg_personaje.scale);
 
     bool mano_ok = LoadGlbMap(&mano_glb, "assets/mano.glb", (Vector3){ 0.0f, 0.0f, 0.0f }, 1.0f);
@@ -249,13 +249,13 @@ int main(void) {
     float mod_ini_scale = 1.0f;
     float mod_ini_rx = 0.0f;
     float mod_ini_ry = 0.0f;
-    CargarUbicacionModelo("assets/ubicacion_modelo.txt", &mod_ini_pos, &mod_ini_scale, &mod_ini_rx, &mod_ini_ry);
+    CargarUbicacionModelo(CONFIG_JUEGO_PATH, CFG_CLAVE_MODELO_INI, &mod_ini_pos, &mod_ini_scale, &mod_ini_rx, &mod_ini_ry);
 
     Vector3 mod_fin_pos = mod_ini_pos;
     float mod_fin_scale = mod_ini_scale;
     float mod_fin_rx = mod_ini_rx;
     float mod_fin_ry = mod_ini_ry;
-    CargarUbicacionModelo("assets/ubicacion_final_modelo.txt", &mod_fin_pos, &mod_fin_scale, &mod_fin_rx, &mod_fin_ry);
+    CargarUbicacionModelo(CONFIG_JUEGO_PATH, CFG_CLAVE_MODELO_FIN, &mod_fin_pos, &mod_fin_scale, &mod_fin_rx, &mod_fin_ry);
 
     // --- Iluminacion real por normales ---
     ShaderLuz luz = CargarShaderLuzSol();
@@ -271,7 +271,7 @@ int main(void) {
     float area_max_x =  5.0f;
     float area_min_z = -5.0f;
     float area_max_z =  5.0f;
-    CargarAreaGuardada("assets/area_juego.txt", &area_min_x, &area_max_x, &area_min_z, &area_max_z);
+    CargarAreaGuardada(CONFIG_JUEGO_PATH, &area_min_x, &area_max_x, &area_min_z, &area_max_z);
 
     Vector3 pj_pos = personaje_ok ? personaje.position : (Vector3){ 0.0f, 0.0f, 0.0f };
     pj_pos.x = Clamp(pj_pos.x, area_min_x, area_max_x);

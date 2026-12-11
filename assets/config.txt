@@ -1,0 +1,10 @@
+# config.txt - unico archivo de configuracion (generado por migrar_config.py)
+# Formato por linea:  CLAVE valores...    (# = comentario)
+
+MAPA low_poly_farm.glb 0.0 0.0 0.0 1.0
+PERSONAJE personaje.glb 2.0 0.0 0.0 1.0
+
+CAMARA          13.6396 1.4376 -0.2186 12.6399 1.4137 -0.2299 40.56
+MODELO_INICIAL  -7.6203 1.9994 -0.6291 2.0668 -357.25 -268.20
+MODELO_FINAL    -0.6903 1.6661 -0.8470 2.0668 -357.25 -268.20
+AREA            -0.1929 7.4065 -6.1969 4.6051
