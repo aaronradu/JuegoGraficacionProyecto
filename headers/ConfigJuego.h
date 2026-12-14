@@ -34,17 +34,6 @@ ConfigRondaGaviota ObtenerConfigRondaGaviota(int ronda);
 ConfigRondaPollo ObtenerConfigRondaPollo(int ronda);
 int ObtenerProbabilidadEsquiveGallina(float tiempo_restante, float duracion_total);
 
-// ---------------------------------------------------------------------------
-// Archivo de configuracion UNICO (assets/config.txt)
-// Cada linea:  CLAVE valores...     (# = comentario, lineas vacias se ignoran)
-//
-//   MAPA            archivo.glb  X Y Z ESCALA
-//   PERSONAJE       archivo.glb  X Y Z ESCALA
-//   CAMARA          POS_X POS_Y POS_Z TARGET_X TARGET_Y TARGET_Z FOV
-//   MODELO_INICIAL  X Y Z ESCALA ROT_X ROT_Y
-//   MODELO_FINAL    X Y Z ESCALA ROT_X ROT_Y
-//   AREA            MIN_X MAX_X MIN_Z MAX_Z
-// ---------------------------------------------------------------------------
 #define CONFIG_JUEGO_PATH     "assets/config.txt"
 #define CFG_CLAVE_CAMARA      "CAMARA"
 #define CFG_CLAVE_MODELO_INI  "MODELO_INICIAL"
